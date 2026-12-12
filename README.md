@@ -21,6 +21,18 @@
   <img src="docs/round.png" alt="A round in progress: lasers firing across the stone arena" width="800">
 </p>
 
+## Features
+
+- **Hide and shoot blind:** everyone is invisible while moving, then every gun fires at once
+- **A crumbling sky arena:** the outer ring breaks off and falls into the clouds when nobody is hit
+- **Footstep ripples:** walking while hidden leaves ripples on the floor that give you away
+- **Rooms with a code:** a free-roam waiting room with practice lasers, a join/leave feed, and a host who starts whenever they're ready
+- **Host game settings:** speed, aim speed, phase times, laser width, piercing, arena size, when the edge falls, footsteps
+- **Scoreboard and kill feed:** wins and kills for each player across games, and "Riya zapped Kabir" after every fire
+- **Looks and emotes:** 12 colors, 6 hats, and 6 emotes
+- **Music and sound:** a groove in the menu and a quieter, tense track during rounds, all synthesized in the browser
+- **How to play:** a short illustrated guide for first-time players
+
 ## How to play
 
 1. One player **creates a game** and shares the 4-letter code. Friends **join** with the code and a display name.
@@ -31,7 +43,7 @@
 | --- | --- | --- |
 | Hide and aim | 15 s by default | Move and aim. You can only see yourself, but walking leaves ripples on the floor that everyone can see. Standing still keeps you hidden. |
 | Locked | 4 s by default | You can't move, but you can still turn your gun. |
-| Fire | 4 s | Every gun fires along the way it's facing. Everyone is revealed, and anyone in a beam's path is out. Beams go through every player in their line. |
+| Fire | 4 s | Every gun fires along the way it's facing. Everyone is revealed, and anyone in a beam's path is out. By default beams go through every player in their line. |
 
 4. **If nobody is hit**, the outer ring of the arena glows, trembles and falls away during the next round. Anyone still standing on it falls too. The arena can shrink four times.
 5. **The last player standing wins.** After the winner screen, everyone goes back to the waiting room.
@@ -77,7 +89,9 @@ Before each game, the host can change these in the waiting room. Everyone sees t
 
 | Menu | Waiting room |
 | --- | --- |
-| ![Menu with the arena floating above the clouds](docs/menu.png) | ![Waiting room with players walking around](docs/waiting-room.png) |
+| ![Menu with the arena floating above the clouds](docs/menu.png) | ![Waiting room with three players showing emotes, and the Look tab open](docs/waiting-room.png) |
+| **Footstep ripples** | **How to play** |
+| ![A hidden player's footsteps leaving a trail of ripples during a round](docs/footsteps.png) | ![The four-step how-to-play guide](docs/how-to-play.png) |
 
 ## Run it locally
 
@@ -102,18 +116,20 @@ The server uses port `3000` by default. Set the `PORT` environment variable to c
 
 ## How it works
 
-- **Server** (`server.js`): Node.js, Express and Socket.IO. It runs the rooms, the round timers, hit detection and the shrinking arena. While players are hiding, each one is sent only their own position, so nobody can find hidden players by reading network traffic.
-- **Client** (`public/`): plain HTML, CSS and [Three.js](https://threejs.org), with no build step. It draws the sky, the clouds, the stone-and-brass arena, the characters, the lasers and the falling pieces.
-- **Music and sound:** synthesized live with the Web Audio API, so there are no audio files. The menu and waiting room play a calm loop. During a round a quieter, tense track takes over, so the laser sounds stay on top.
+- **Server** (`server.js`): Node.js, Express and Socket.IO. It runs the rooms, the round timers, hit detection, the shrinking arena, game settings and the scoreboard. While players are hiding, each one is sent only their own position, so nobody can find hidden players by reading network traffic.
+- **Client** (`public/`): plain HTML, CSS and [Three.js](https://threejs.org), with no build step. It draws the sky, the clouds, the stone-and-brass arena, the characters and their hats, the lasers, the ripples and the falling pieces.
+- **Music and sound:** synthesized live with the Web Audio API, so there are no audio files. The menu and waiting room play a laid-back groove. During a round a quieter, tense track takes over, so the laser sounds stay on top. Leaving a room doesn't reload the page, so the music keeps playing.
 
 ```
-server.js          rooms, game loop, hit detection
-test.js            bot test: hiding, waiting-room shots, a full round, the winner
+server.js          rooms, game loop, hit detection, settings, scores
+test.js            bot test: settings, looks, emotes, hiding, ripples, a full round, scores
+render.yaml        Render deployment config
 public/
-  index.html       menu, waiting room, game bar
+  index.html       menu, waiting room, game bar, how-to-play guide
   style.css        interface styles
-  game.js          3D scene, input, networking
+  game.js          3D scene, input, networking, music
   favicon.svg      logo
+docs/              README screenshots
 ```
 
 ### Tuning
