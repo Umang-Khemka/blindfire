@@ -11,6 +11,10 @@ const SHRINK_WARN_MS = 5000;           // edge flashes this long into the next m
 const OVER_MS = 5000;                  // winner screen, then back to the waiting room
 const LOBBY_SHOT_MS = 400;             // fire-rate limit for fun lasers in the waiting room
 const MAX_PLAYERS = 12;
+const HATS = ['none', 'cap', 'crown', 'party', 'halo', 'antenna'];
+const EMOTE_COUNT = 6;
+const EMOTE_MS = 800;                  // emote rate limit
+const STEP_DIST = 1.5;                 // distance walked per footstep ripple
 
 // Host-chosen game settings: allowed values per key, first one is the default.
 const SETTING_OPTIONS = {
@@ -22,6 +26,7 @@ const SETTING_OPTIONS = {
   pierce: [true, false],         // beam goes through everyone, or stops at the first player
   arena: [1, 0.8, 1.25],         // arena size multiplier
   shrink: ['nohit', 'always'],   // when the edge falls
+  steps: [true, false],          // moving while hidden leaves ripples on the floor
 };
 const defaultSettings = () => Object.fromEntries(Object.entries(SETTING_OPTIONS).map(([k, v]) => [k, v[0]]));
 const radiiFor = settings => RADII.map(r => +(r * settings.arena).toFixed(2));
@@ -83,7 +88,7 @@ function startGame(room) {
   room.winner = null;
   room.solo = room.players.size === 1; // solo practice: play until you fall off
   for (const p of room.players.values()) { p.x = p.z = 1e9; } // so spawn spacing ignores lobby spots
-  for (const p of room.players.values()) { spawn(room, p); p.alive = true; }
+  for (const p of room.players.values()) { spawn(room, p); p.alive = true; p.sx = p.x; p.sz = p.z; }
   setPhase(room, 'move', room.settings.moveSec * 1000);
   io.to(room.code).emit('started', { radii: room.radii });
 }
@@ -102,18 +107,21 @@ function hitsBy(room, s, targets) {
 // Every alive shooter fires along its facing at the same moment.
 function resolveFire(room) {
   const alive = alivePlayers(room);
-  const killed = new Set();
+  const killed = new Set(), kills = [];
   const shots = alive.map(s => ({ id: s.id, x: s.x, z: s.z, a: s.a, color: s.color }));
-  for (const s of alive) for (const id of hitsBy(room, s, alive)) killed.add(id);
+  for (const s of alive) {
+    for (const id of hitsBy(room, s, alive)) { killed.add(id); kills.push({ by: s.id, victim: id }); s.kills++; }
+  }
   for (const id of killed) room.players.get(id).alive = false;
   room.lastKills = killed.size;
-  io.to(room.code).emit('fire', { shots, killed: [...killed] });
+  io.to(room.code).emit('fire', { shots, killed: [...killed], kills });
 }
 
 function checkWin(room) {
   const alive = alivePlayers(room);
   if (alive.length > (room.solo ? 0 : 1)) return false;
   room.winner = alive[0] ? alive[0].name : null;
+  if (alive[0] && !room.solo) alive[0].wins++; // scoreboard lasts as long as the room
   setPhase(room, 'over', OVER_MS);
   io.to(room.code).emit('over', { winner: room.winner });
   return true;
@@ -157,7 +165,7 @@ function snapshotFor(room, viewer) {
     settings: room.settings,
     radii: room.radii,
     players: [...room.players.values()].map(p => {
-      const o = { id: p.id, name: p.name, color: p.color, alive: p.alive };
+      const o = { id: p.id, name: p.name, color: p.color, hat: p.hat, alive: p.alive, wins: p.wins, kills: p.kills };
       if (reveal || p.id === viewer.id) Object.assign(o, { x: p.x, z: p.z, a: p.a });
       return o;
     }),
@@ -179,7 +187,7 @@ io.on('connection', socket => {
     const used = new Set([...r.players.values()].map(p => p.color));
     const color = COLORS.find(c => !used.has(c)) || COLORS[0];
     // Joining mid-game = spectator until next round.
-    const p = { id: socket.id, name: cleanName(name), color, x: 0, z: 0, a: 0, alive: false, lastShot: 0 };
+    const p = { id: socket.id, name: cleanName(name), color, hat: 'none', x: 0, z: 0, a: 0, alive: false, lastShot: 0, lastEmote: 0, wins: 0, kills: 0 };
     spawn(r, p);
     r.players.set(socket.id, p);
     room = r;
@@ -226,6 +234,11 @@ io.on('connection', socket => {
       const R = room.radii[room.ringIndex] - PLAYER_R, d = Math.hypot(x, z);
       const k = d > R ? R / d : 1;
       p.x = x * k; p.z = z * k;
+      // Footsteps: a hidden player walking leaves a ripple (position only, not who) every STEP_DIST.
+      if (!lobby && room.settings.steps && Math.hypot(p.x - p.sx, p.z - p.sz) > STEP_DIST) {
+        p.sx = p.x; p.sz = p.z;
+        io.to(room.code).emit('ripple', { x: p.x, z: p.z });
+      }
     }
     if (lobby || (p.alive && (room.phase === 'move' || room.phase === 'lock'))) p.a = a;
   });
@@ -238,6 +251,22 @@ io.on('connection', socket => {
     p.lastShot = now;
     const hit = hitsBy(room, p, [...room.players.values()]);
     io.to(room.code).emit('pew', { shot: { id: p.id, x: p.x, z: p.z, a: p.a, color: p.color }, hit });
+  });
+
+  // Waiting room only: pick a free color and a hat.
+  socket.on('look', ({ color, hat } = {}) => {
+    const p = room && room.players.get(socket.id);
+    if (!p || room.phase !== 'lobby') return;
+    if (COLORS.includes(color) && ![...room.players.values()].some(q => q !== p && q.color === color)) p.color = color;
+    if (HATS.includes(hat)) p.hat = hat;
+  });
+
+  // Emotes in the waiting room and on the winner screen (never while hiding: it would give you away).
+  socket.on('emote', i => {
+    const p = room && room.players.get(socket.id), now = Date.now();
+    if (!p || !['lobby', 'over'].includes(room.phase) || !Number.isInteger(i) || i < 0 || i >= EMOTE_COUNT || now - p.lastEmote < EMOTE_MS) return;
+    p.lastEmote = now;
+    io.to(room.code).emit('emote', { id: p.id, i });
   });
 
   // Leave button (stays connected, can create/join again) and closing the tab both end up here.

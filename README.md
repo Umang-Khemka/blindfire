@@ -29,14 +29,23 @@
 
 | Phase | Time | What happens |
 | --- | --- | --- |
-| Hide and aim | 15 s by default | Move and aim. You can only see yourself. |
+| Hide and aim | 15 s by default | Move and aim. You can only see yourself, but walking leaves ripples on the floor that everyone can see. Standing still keeps you hidden. |
 | Locked | 4 s by default | You can't move, but you can still turn your gun. |
 | Fire | 4 s | Every gun fires along the way it's facing. Everyone is revealed, and anyone in a beam's path is out. Beams go through every player in their line. |
 
 4. **If nobody is hit**, the outer ring of the arena glows, trembles and falls away during the next round. Anyone still standing on it falls too. The arena can shrink four times.
 5. **The last player standing wins.** After the winner screen, everyone goes back to the waiting room.
 
-Eliminated players keep watching and can see where everyone is.
+Eliminated players keep watching and can see where everyone is. After every fire, the feed shows who zapped whom.
+
+New players see a short illustrated **How to play** guide the first time they enter a waiting room. It can be reopened from the menu or the waiting room.
+
+### In the waiting room
+
+- **Players:** a scoreboard of wins and kills for each player, kept for as long as the room stays open, so you can play best-of-five.
+- **Look:** pick any free color and a hat (cap, crown, party hat, halo or antenna).
+- **Settings:** the host's game settings (below).
+- **Emotes:** press <kbd>1</kbd>–<kbd>6</kbd> or click the emote bar to show a bubble above your character. Emotes work in the waiting room and on the winner screen, not while hiding.
 
 ### Game settings
 
@@ -52,6 +61,7 @@ Before each game, the host can change these in the waiting room. Everyone sees t
 | Lasers | **Pierce** (hits everyone in the line), First hit (stops at the nearest player) |
 | Arena | Small, **Medium**, Large |
 | Edge falls | **No hits** (only after a round where nobody was hit), Every round |
+| Footsteps | **Ripples** (walking while hidden leaves ripples), Silent |
 
 ### Controls
 
@@ -60,6 +70,7 @@ Before each game, the host can change these in the waiting room. Everyone sees t
 | <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> / arrow keys | Move |
 | Mouse | Aim |
 | Click / <kbd>Space</kbd> | Practice shot (waiting room only) |
+| <kbd>1</kbd>–<kbd>6</kbd> | Emotes (waiting room and winner screen) |
 | Speaker button (top left) | Music on/off |
 
 ## Screenshots
@@ -119,7 +130,7 @@ With the server running in one terminal:
 npm test
 ```
 
-Two bot players join a room. The test checks that hidden players aren't revealed, that waiting-room shots register a hit, that a laser eliminates the right player and the right player wins, and that everyone returns to the waiting room. It takes about 25 seconds.
+Two bot players join a room. The test checks host-only settings, colors and hats, emotes, that hidden players aren't revealed, that waiting-room shots register a hit, footstep ripples, that a laser eliminates the right player with the kill reported, the winner, the scoreboard, and that everyone returns to the waiting room. It takes about 25 seconds.
 
 ## Known limits
 

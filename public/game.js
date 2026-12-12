@@ -234,10 +234,12 @@ function makeAvatar(p) {
   emitter.position.set(0.86, GUN_Y, 0);
   for (const m of [body, helmet, visor, pack, gun, barrel]) m.castShadow = true;
   g.add(body, helmet, visor, pack, gun, barrel, emitter, label(p.name, p.color));
+  const hat = makeHat(p.hat, p.color);
+  if (hat) g.add(hat);
   g.scale.setScalar(SCALE);
   g.visible = false;
   scene.add(g);
-  const av = { g, bodyMat, x: 0, z: 0, a: 0, dying: 0, cause: null, wasAlive: p.alive };
+  const av = { g, bodyMat, x: 0, z: 0, a: 0, dying: 0, cause: null, wasAlive: p.alive, color: p.color, hat: p.hat };
   if (p.id === myId) {
     // You-are-here ring and a dashed aim line, both in the accent
     const mark = new THREE.Mesh(new THREE.RingGeometry(0.74, 0.86, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: ACCENT, transparent: true, opacity: 0.9 }));
@@ -250,6 +252,60 @@ function makeAvatar(p) {
   }
   avatars.set(p.id, av);
   return av;
+}
+
+// Hats sit on top of the helmet (helmet top is y = 1.87 before the avatar scale).
+const goldMat = new THREE.MeshStandardMaterial({ color: '#e2b35c', metalness: 0.9, roughness: 0.28 });
+function makeHat(kind, color) {
+  const g = new THREE.Group(), tint = new THREE.MeshStandardMaterial({ color, roughness: 0.5 });
+  const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
+  if (kind === 'cap') {
+    add(new THREE.SphereGeometry(0.34, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), tint, 0, 1.6, 0);
+    add(new THREE.BoxGeometry(0.3, 0.03, 0.42), tint, 0.32, 1.62, 0);
+  } else if (kind === 'crown') {
+    add(new THREE.CylinderGeometry(0.24, 0.24, 0.14, 24, 1, true), goldMat, 0, 1.92, 0).material.side = THREE.DoubleSide;
+    for (let i = 0; i < 6; i++) { const t = (i / 6) * Math.PI * 2; add(new THREE.ConeGeometry(0.05, 0.13, 8), goldMat, Math.cos(t) * 0.24, 2.05, Math.sin(t) * 0.24); }
+  } else if (kind === 'party') {
+    add(new THREE.ConeGeometry(0.17, 0.46, 20), tint, 0, 2.08, 0).rotation.z = 0.15;
+    add(new THREE.SphereGeometry(0.06, 12, 8), helmetMat, -0.035, 2.32, 0);
+  } else if (kind === 'halo') {
+    add(new THREE.TorusGeometry(0.24, 0.035, 10, 32), new THREE.MeshBasicMaterial({ color: '#ffe2a8' }), 0, 2.15, 0).rotation.x = Math.PI / 2;
+  } else if (kind === 'antenna') {
+    add(new THREE.CylinderGeometry(0.015, 0.015, 0.42, 8), gearMat, 0, 2.06, 0);
+    add(new THREE.SphereGeometry(0.065, 16, 12), new THREE.MeshBasicMaterial({ color }), 0, 2.29, 0);
+  } else return null;
+  return g;
+}
+
+// ---------- Emotes ----------
+const EMOTES = ['👋', '😂', '😎', '😮', '😡', '👍'];
+const emoteTex = EMOTES.map(e => {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(11,13,20,0.85)'; g.beginPath(); g.roundRect(8, 8, 112, 104, 28); g.fill();
+  g.beginPath(); g.moveTo(52, 110); g.lineTo(64, 124); g.lineTo(76, 110); g.fill(); // speech tail
+  g.font = '64px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(e, 64, 64);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+});
+function showEmote(id, i) {
+  const av = avatars.get(id);
+  if (!av || !emoteTex[i]) return;
+  if (av.emote) av.g.remove(av.emote.sp);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: emoteTex[i], depthTest: false, transparent: true }));
+  sp.position.y = 4.3; sp.renderOrder = 11; // above the name tag
+  av.g.add(sp);
+  av.emote = { sp, t: performance.now() };
+}
+
+// ---------- Footstep ripples ----------
+const ripples = [], rippleGeo = new THREE.RingGeometry(0.5, 0.62, 40).rotateX(-Math.PI / 2);
+function addRipple(x, z) {
+  if (ripples.length > 60) return;
+  const m = new THREE.Mesh(rippleGeo, new THREE.MeshBasicMaterial({ color: '#fff3e6', transparent: true, opacity: 0.7, depthWrite: false }));
+  m.position.set(x, 0.14, z);
+  scene.add(m); ripples.push({ m, t: 0 });
 }
 
 function killAvatar(id, cause) {
@@ -460,15 +516,23 @@ if (navigator.clipboard) {
   });
 } else $('copyBtn').classList.add('hidden'); // clipboard needs https or localhost
 
-socket.on('feed', ({ name, color, kind }) => {
+// One feed line from parts: { dot: color } or { text, cls }.
+function feed(parts) {
   const li = document.createElement('li');
-  const dot = document.createElement('span'); dot.className = 'dot'; dot.style.background = color;
-  const who = document.createElement('span'); who.textContent = name;
-  const what = document.createElement('span'); what.className = kind; what.textContent = kind;
-  li.append(dot, who, what);
+  for (const part of parts) {
+    const el = document.createElement('span');
+    if (part.dot) { el.className = 'dot'; el.style.background = part.dot; }
+    else { el.textContent = part.text; if (part.cls) el.className = part.cls; }
+    li.append(el);
+  }
   $('feed').append(li);
+  while ($('feed').children.length > 6) $('feed').firstChild.remove();
   setTimeout(() => { li.style.opacity = 0; setTimeout(() => li.remove(), 400); }, 6000);
-});
+}
+const player = id => state?.players.find(p => p.id === id);
+socket.on('feed', ({ name, color, kind }) => feed([{ dot: color }, { text: name }, { text: kind, cls: kind }]));
+socket.on('ripple', ({ x, z }) => addRipple(x, z));
+socket.on('emote', ({ id, i }) => showEmote(id, i));
 
 socket.on('err', msg => { $('error').textContent = msg; $('lobbyMsg').textContent = msg; });
 socket.on('joined', d => {
@@ -476,6 +540,8 @@ socket.on('joined', d => {
   $('menu').classList.add('hidden');
   $('lobbyCode').textContent = d.code;
   document.title = `Blindfire · ${d.code}`;
+  selectTab('players');
+  if (!localStorage.getItem('bf-howto')) openHow();
   applyView();
 });
 socket.on('disconnect', () => banner('Connection lost', 'Refresh the page to rejoin', 1e9));
@@ -496,7 +562,11 @@ socket.on('pew', ({ shot, hit }) => {
   }
 });
 
-socket.on('fire', ({ shots, killed }) => {
+socket.on('fire', ({ shots, killed, kills = [] }) => {
+  for (const k of kills) {
+    const a = player(k.by), v = player(k.victim);
+    if (a && v) feed([{ dot: a.color }, { text: a.name }, { text: 'zapped', cls: 'verb' }, { dot: v.color }, { text: v.name }]);
+  }
   banner('Fire', '', 1200, 'accent');
   sfx('zap');
   shots.forEach(fireLaser);
@@ -521,6 +591,7 @@ socket.on('shrink', ({ fell }) => {
     if (av) { av.x = f.x; av.z = f.z; av.g.position.set(f.x, 0, f.z); }
     killAvatar(f.id, 'fall');
   }
+  for (const f of fell) { const v = player(f.id); if (v) feed([{ dot: v.color }, { text: v.name }, { text: 'fell', cls: 'left' }]); }
   const names = fell.map(f => nameOf(f.id)).filter(Boolean);
   if (names.length) banner(`${listNames(names)} fell`, 'They were standing on the edge');
 });
@@ -540,6 +611,7 @@ const SETTINGS = [
   { key: 'pierce', label: 'Lasers', options: [[true, 'Pierce'], [false, 'First hit']] },
   { key: 'arena', label: 'Arena', options: [[0.8, 'Small'], [1, 'Medium'], [1.25, 'Large']] },
   { key: 'shrink', label: 'Edge falls', options: [['nohit', 'No hits'], ['always', 'Every round']] },
+  { key: 'steps', label: 'Footsteps', options: [[true, 'Ripples'], [false, 'Silent']] },
 ];
 const settingButtons = [];
 $('settings').append(...SETTINGS.map(({ key, label, options }) => {
@@ -563,18 +635,83 @@ function renderSettings(host) {
     (st.shrink === 'always' ? 'The outer ring falls away every round.' : 'If nobody is hit, the outer ring falls away.');
 }
 
+// ---------- Look: color + hat (waiting room) ----------
+const COLORS = ['#e5484d', '#3e8ed0', '#46a758', '#f0b429', '#8e6fd8', '#12a594', '#d6409f', '#a5c24a', '#e8e4dc', '#5b6ee1', '#c08b5c', '#f76b15'];
+const COLOR_NAMES = ['Red', 'Blue', 'Green', 'Gold', 'Violet', 'Teal', 'Pink', 'Lime', 'Bone', 'Indigo', 'Tan', 'Orange'];
+const HATS = [['none', 'None'], ['cap', 'Cap'], ['crown', 'Crown'], ['party', 'Party hat'], ['halo', 'Halo'], ['antenna', 'Antenna']];
+const swatchBtns = COLORS.map((c, i) => {
+  const b = document.createElement('button'); b.type = 'button'; b.style.background = c; b.setAttribute('aria-label', COLOR_NAMES[i]); b.title = COLOR_NAMES[i];
+  b.onclick = () => socket.emit('look', { color: c });
+  return b;
+});
+$('swatches').append(...swatchBtns);
+const hatBtns = HATS.map(([kind, text]) => {
+  const b = document.createElement('button'); b.type = 'button'; b.textContent = text;
+  b.onclick = () => socket.emit('look', { hat: kind });
+  return b;
+});
+$('hats').append(...hatBtns);
+function renderLook() {
+  const mine = player(myId);
+  if (!mine) return;
+  swatchBtns.forEach((b, i) => {
+    b.setAttribute('aria-pressed', String(mine.color === COLORS[i]));
+    b.disabled = state.players.some(p => p.id !== myId && p.color === COLORS[i]); // taken
+  });
+  hatBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(mine.hat === HATS[i][0])));
+}
+
+// Tabs: Players / Look / Settings
+const tabs = ['players', 'look', 'settings'];
+function selectTab(name) {
+  for (const t of tabs) {
+    const on = t === name;
+    $('tab-' + t).setAttribute('aria-selected', String(on)); $('tab-' + t).tabIndex = on ? 0 : -1;
+    $('pane-' + t).hidden = !on;
+  }
+}
+tabs.forEach((t, i) => {
+  $('tab-' + t).onclick = () => selectTab(t);
+  $('tab-' + t).onkeydown = e => {
+    const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (d) { const n = tabs[(i + d + tabs.length) % tabs.length]; selectTab(n); $('tab-' + n).focus(); }
+  };
+});
+
+// Emote bar (also keys 1-6)
+const sendEmote = i => ['lobby', 'over'].includes(state?.phase) && socket.emit('emote', i);
+$('emoteBar').append(...EMOTES.map((e, i) => {
+  const b = document.createElement('button'); b.type = 'button'; b.textContent = e; b.setAttribute('aria-label', `Emote ${i + 1}`);
+  const k = document.createElement('span'); k.textContent = i + 1; b.append(k);
+  b.onclick = () => sendEmote(i);
+  return b;
+}));
+
+// How to play: opens by itself the first time someone enters a waiting room
+const openHow = () => { $('howto').classList.remove('hidden'); $('howOk').focus(); };
+const closeHow = () => { $('howto').classList.add('hidden'); localStorage.setItem('bf-howto', 'seen'); };
+$('howBtnMenu').onclick = $('howBtnLobby').onclick = openHow;
+$('howClose').onclick = $('howOk').onclick = closeHow;
+$('howto').onclick = e => { if (e.target === $('howto')) closeHow(); };
+addEventListener('keydown', e => { if (e.key === 'Escape' && !$('howto').classList.contains('hidden')) closeHow(); });
+
 function renderLobby() {
   const host = state.hostId === myId;
   $('count').textContent = `${state.players.length} in room`;
-  $('playerList').replaceChildren(...state.players.map(p => {
-    const li = document.createElement('li');
+  const ranked = [...state.players].sort((a, b) => b.wins - a.wins || b.kills - a.kills);
+  $('playerList').replaceChildren(...ranked.map(p => {
+    const li = document.createElement('li'); li.className = 'score-row';
     const dot = document.createElement('span'); dot.className = 'dot'; dot.style.background = p.color;
     const nm = document.createElement('span'); nm.className = 'name'; nm.textContent = p.name;
-    const tag = document.createElement('span'); tag.className = 'meta';
+    const tag = document.createElement('span'); tag.className = 'meta tag';
     tag.textContent = [p.id === state.hostId && 'host', p.id === myId && 'you'].filter(Boolean).join(' · ');
-    li.append(dot, nm, tag);
+    nm.append(tag);
+    const w = document.createElement('span'); w.className = 'num'; w.textContent = p.wins;
+    const k = document.createElement('span'); k.className = 'num'; k.textContent = p.kills;
+    li.append(dot, nm, w, k);
     return li;
   }));
+  renderLook();
   $('startBtn').classList.toggle('hidden', !host);
   $('lobbyMsg').textContent = host ? 'Start whenever you’re ready. You can also play alone' : 'Waiting for the host to start';
   renderSettings(host);
@@ -608,7 +745,14 @@ socket.on('state', s => {
   if (needSync && mine && mine.x !== undefined) { me.x = mine.x; me.z = mine.z; me.a = mine.a; needSync = false; }
 
   for (const p of s.players) {
-    const av = avatars.get(p.id) || makeAvatar(p);
+    let av = avatars.get(p.id) || makeAvatar(p);
+    if (av.color !== p.color || av.hat !== p.hat) { // look changed in the waiting room: rebuild, keep pose
+      scene.remove(av.g);
+      const fresh = makeAvatar(p);
+      fresh.g.position.copy(av.g.position); fresh.g.rotation.copy(av.g.rotation); fresh.g.visible = av.g.visible;
+      Object.assign(fresh, { x: av.x, z: av.z, a: av.a, hasPos: av.hasPos });
+      av = fresh;
+    }
     if (av.wasAlive && !p.alive && !av.dying) killAvatar(p.id, 'laser');
     av.wasAlive = p.alive;
     av.hasPos = p.x !== undefined;
@@ -635,7 +779,11 @@ addEventListener('pointermove', e => { mouse.set((e.clientX / innerWidth) * 2 - 
 // Waiting room: click or Space to shoot a harmless laser.
 const shoot = () => state?.phase === 'lobby' && socket.emit('shoot');
 renderer.domElement.addEventListener('pointerdown', e => e.button === 0 && shoot());
-addEventListener('keydown', e => { if (e.code === 'Space' && e.target.tagName !== 'INPUT') { e.preventDefault(); shoot(); } });
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || !$('howto').classList.contains('hidden')) return;
+  if (e.code === 'Space') { e.preventDefault(); shoot(); }
+  if (/^Digit[1-6]$/.test(e.code)) sendEmote(+e.code.slice(5) - 1);
+});
 
 let sendAcc = 0;
 function updateMe(dt) {
@@ -768,6 +916,23 @@ renderer.setAnimationLoop(() => {
     pos.needsUpdate = true;
     b.pts.material.opacity = Math.max(0, 1 - b.t / 0.8);
     if (b.t > 0.8) { scene.remove(b.pts); bursts.splice(i, 1); }
+  }
+
+  for (let i = ripples.length - 1; i >= 0; i--) {
+    const r = ripples[i];
+    r.t += dt;
+    r.m.scale.setScalar(1 + r.t * 2.4);
+    r.m.material.opacity = 0.7 * Math.max(0, 1 - r.t / 1.1);
+    r.m.position.y = ringGroup.position.y + 0.14;
+    if (r.t > 1.1) { scene.remove(r.m); r.m.material.dispose(); ripples.splice(i, 1); }
+  }
+
+  for (const av of avatars.values()) {
+    if (!av.emote) continue;
+    const age = (now - av.emote.t) / 1000;
+    av.emote.sp.scale.setScalar(Math.min(1, age * 6) * 2.2); // quick pop in
+    av.emote.sp.material.opacity = age > 1.8 ? Math.max(0, 1 - (age - 1.8) / 0.4) : 1;
+    if (age > 2.2) { av.g.remove(av.emote.sp); av.emote = null; }
   }
 
   updateHud(now);

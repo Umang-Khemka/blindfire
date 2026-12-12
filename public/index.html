@@ -17,6 +17,7 @@
     <div class="brand">
       <img class="mark" src="/favicon.svg" alt="">
       <span>Blindfire</span>
+      <button id="howBtnMenu" class="btn ghost small push">How to play</button>
     </div>
     <h1>Hide, aim blind, outlast everyone</h1>
     <p class="lede">Players are invisible while they move. When the clock runs out, every gun fires at once.</p>
@@ -44,22 +45,38 @@
       <span id="lobbyCode" class="code"></span>
       <button id="copyBtn" class="btn ghost small">Copy</button>
     </div>
-    <ul id="playerList" class="players"></ul>
+
+    <div class="tabs" role="tablist" aria-label="Waiting room">
+      <button role="tab" id="tab-players" aria-controls="pane-players" aria-selected="true">Players</button>
+      <button role="tab" id="tab-look" aria-controls="pane-look" aria-selected="false" tabindex="-1">Look</button>
+      <button role="tab" id="tab-settings" aria-controls="pane-settings" aria-selected="false" tabindex="-1">Settings</button>
+    </div>
+
+    <section id="pane-players" class="pane" role="tabpanel" aria-labelledby="tab-players">
+      <div class="score-row score-head meta"><span></span><span>Player</span><span>Wins</span><span>Kills</span></div>
+      <ul id="playerList" class="players"></ul>
+    </section>
+    <section id="pane-look" class="pane" role="tabpanel" aria-labelledby="tab-look" hidden>
+      <div class="sub-label">Color</div>
+      <div id="swatches" class="swatches"></div>
+      <div class="sub-label">Hat</div>
+      <div id="hats" class="hats"></div>
+    </section>
+    <section id="pane-settings" class="pane" role="tabpanel" aria-labelledby="tab-settings" hidden>
+      <p id="settingsNote" class="meta"></p>
+      <div id="settings" class="settings"></div>
+      <p id="rules" class="rules"></p>
+    </section>
+
     <p id="lobbyMsg" class="hint"></p>
     <div class="actions">
       <button id="startBtn" class="btn primary hidden">Start game</button>
       <button id="leaveBtn" class="btn secondary">Leave</button>
     </div>
-    <details class="settings-box" open>
-      <summary><span>Game settings</span><span id="settingsNote" class="meta"></span></summary>
-      <div id="settings" class="settings"></div>
-    </details>
-    <div class="controls">
-      <div><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>Move</span></div>
-      <div><span class="keys"><kbd>Mouse</kbd></span><span>Aim</span></div>
-      <div><span class="keys"><kbd>Click</kbd><kbd>Space</kbd></span><span>Practice shot</span></div>
+    <div class="side-foot">
+      <div id="emoteBar" class="emote-bar" aria-label="Emotes"></div>
+      <button id="howBtnLobby" class="btn ghost small">How to play</button>
     </div>
-    <p id="rules" class="rules"></p>
   </aside>
 
   <div id="hud" class="hud hidden">
@@ -92,6 +109,57 @@
       <g class="off"><path d="M22 9l-6 6" /><path d="M16 9l6 6" /></g>
     </svg>
   </button>
+
+  <div id="howto" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="howTitle">
+    <div class="card how">
+      <div class="how-head">
+        <h2 id="howTitle">How to play</h2>
+        <button id="howClose" class="btn ghost small">Close</button>
+      </div>
+      <ol class="steps">
+        <li>
+          <svg viewBox="0 0 120 72" aria-hidden="true">
+            <ellipse class="arena" cx="60" cy="36" rx="54" ry="30" />
+            <circle class="ghost" cx="32" cy="28" r="4" /><circle class="ghost" cx="86" cy="44" r="4" />
+            <circle class="ripple" cx="62" cy="38" r="5" /><circle class="you" cx="62" cy="38" r="4.5" />
+          </svg>
+          <div><b>1. Hide</b><p>Nobody can see anyone else. Move with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> and aim with the mouse. Walking leaves ripples, so standing still keeps you hidden.</p></div>
+        </li>
+        <li>
+          <svg viewBox="0 0 120 72" aria-hidden="true">
+            <ellipse class="arena" cx="60" cy="36" rx="54" ry="30" />
+            <path class="aim" d="M60 36 L100 22" /><path class="turn" d="M74 22 A16 16 0 0 1 78 40" />
+            <circle class="you" cx="60" cy="36" r="4.5" />
+          </svg>
+          <div><b>2. Lock</b><p>When the timer runs out you freeze in place. You can still turn your gun toward where you think someone is.</p></div>
+        </li>
+        <li>
+          <svg viewBox="0 0 120 72" aria-hidden="true">
+            <ellipse class="arena" cx="60" cy="36" rx="54" ry="30" />
+            <path class="beam" d="M30 26 L112 52" /><path class="beam" d="M88 48 L14 30" />
+            <circle class="other" cx="30" cy="26" r="4" /><circle class="you" cx="88" cy="48" r="4.5" /><circle class="hit" cx="64" cy="37" r="4" />
+          </svg>
+          <div><b>3. Fire</b><p>Every gun fires at once in the way it faces. Everyone is revealed, and anyone in a beam is out.</p></div>
+        </li>
+        <li>
+          <svg viewBox="0 0 120 72" aria-hidden="true">
+            <ellipse class="arena faded" cx="60" cy="36" rx="54" ry="30" />
+            <ellipse class="arena" cx="60" cy="36" rx="38" ry="21" />
+            <path class="falling" d="M10 50 l10 4 M100 56 l9 -3 M22 14 l8 -3" />
+            <circle class="you" cx="56" cy="34" r="4.5" />
+          </svg>
+          <div><b>4. Outlast</b><p>If nobody is hit, the outer ring falls away. Last one standing wins.</p></div>
+        </li>
+      </ol>
+      <div class="how-keys">
+        <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</span>
+        <span><kbd>Mouse</kbd> Aim</span>
+        <span><kbd>Click</kbd> Practice shot</span>
+        <span><kbd>1</kbd>&ndash;<kbd>6</kbd> Emotes</span>
+      </div>
+      <button id="howOk" class="btn primary">Got it</button>
+    </div>
+  </div>
 
   <script type="module" src="game.js"></script>
 </body>

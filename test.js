@@ -41,9 +41,23 @@ a.on('pew', ({ hit }) => {
   assert.strictEqual(st.moveSec, 15, 'invalid value rejected');
   assert.strictEqual(st.pierce, false);
   assert.strictEqual(stA.radii[0], 22.5, 'arena size scales the rings');
-  pewOk = true;
-  setTimeout(() => a.emit('start'), 200);
+  // Looks: Bob can't take Alice's color, but can take a free one and a hat. Emotes reach the room.
+  const aliceColor = stA.players.find(p => p.id === a.id).color;
+  b.emit('look', { color: aliceColor });
+  b.emit('look', { color: '#12a594', hat: 'crown' });
+  b.emit('emote', 2);
+  setTimeout(() => {
+    const bob = stA.players.find(p => p.id === b.id);
+    assert.strictEqual(bob.color, '#12a594', 'free color taken, taken color refused');
+    assert.strictEqual(bob.hat, 'crown');
+    assert.deepStrictEqual(emotes, [{ id: b.id, i: 2 }], 'emote broadcast');
+    pewOk = true;
+    a.emit('start');
+  }, 300);
 });
+const emotes = [], ripples = [];
+a.on('emote', e => emotes.push(e));
+a.on('ripple', r => ripples.push(r));
 
 a.on('started', () => {
   started = true;
@@ -53,12 +67,15 @@ a.on('started', () => {
     assert.strictEqual(stA.players.find(p => p.id === b.id).x, undefined, 'B should be hidden from A');
     a.emit('input', { x: 0, z: 0, a: 0 });   // A at centre, facing +x
     b.emit('input', { x: 5, z: 0.2, a: Math.PI / 2 }); // B on A's line, facing away
+    b.emit('input', { x: 8, z: 0.2, a: Math.PI / 2 }); // walks 3 units: must leave a footstep ripple
     console.log('positions set, waiting for fire...', meB.name);
   }, 500);
 });
 
-a.on('fire', ({ killed }) => {
+a.on('fire', ({ killed, kills }) => {
   assert.deepStrictEqual(killed, [b.id], 'only B should die');
+  assert.deepStrictEqual(kills, [{ by: a.id, victim: b.id }], 'kill feed: Alice zapped Bob');
+  assert.ok(ripples.some(r => Math.abs(r.x - 8) < 0.01), 'walking left a ripple');
 });
 a.on('over', ({ winner }) => {
   console.log('winner:', winner);
@@ -68,6 +85,9 @@ a.on('over', ({ winner }) => {
   // After the winner screen everyone is back in the roamable waiting room.
   setTimeout(() => {
     assert.strictEqual(stA.phase, 'lobby');
+    const alice = stA.players.find(p => p.id === a.id);
+    assert.strictEqual(alice.wins, 1, 'scoreboard: Alice has 1 win');
+    assert.strictEqual(alice.kills, 1, 'scoreboard: Alice has 1 kill');
     assert.ok(stA.players.every(p => p.x !== undefined), 'everyone visible in waiting room');
     soloDone.then(() => { console.log('PASS'); process.exit(0); });
   }, 5600);

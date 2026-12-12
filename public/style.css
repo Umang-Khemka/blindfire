@@ -111,8 +111,6 @@ kbd {
 .hint { color: var(--text-2); font-size: 13px; }
 .actions { display: flex; gap: 8px; }
 .actions .btn { flex: 1; }
-.controls { display: flex; flex-direction: column; gap: 8px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--text-2); font-size: 13px; }
-.controls > div { display: flex; align-items: center; justify-content: space-between; }
 .keys { display: flex; gap: 4px; }
 .rules { color: var(--muted); font-size: 12px; line-height: 18px; }
 
@@ -174,15 +172,7 @@ kbd {
 #musicBtn[aria-pressed="true"] .off, #musicBtn[aria-pressed="false"] .on { display: none; }
 
 /* ---------- Game settings (waiting room) ---------- */
-.settings-box { border-top: 1px solid var(--line); padding-top: 16px; }
-.settings-box summary {
-  display: flex; justify-content: space-between; align-items: baseline; cursor: pointer; list-style: none;
-  font-size: 13px; color: var(--text-2);
-}
-.settings-box summary::-webkit-details-marker { display: none; }
-.settings-box summary span:first-child::after { content: ' +'; color: var(--muted); }
-.settings-box[open] summary span:first-child::after { content: ' \2212'; }
-.settings { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.settings { display: flex; flex-direction: column; gap: 8px; }
 .setting { display: grid; grid-template-columns: 84px 1fr; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); }
 .seg { display: flex; padding: 2px; gap: 2px; border-radius: 8px; background: var(--bg-deep); border: 1px solid var(--line); }
 .seg button {
@@ -194,3 +184,89 @@ kbd {
 .seg button[aria-pressed="true"] { background: var(--raised); color: var(--text); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08); }
 .seg button:disabled { cursor: default; }
 .seg button:disabled[aria-pressed="true"] { color: var(--text-2); }
+
+.push { margin-left: auto; }
+.brand .btn.small { height: 28px; }
+
+/* ---------- Waiting room tabs ---------- */
+.tabs { display: flex; gap: 2px; padding: 2px; border-radius: 10px; background: var(--bg-deep); border: 1px solid var(--line); }
+.tabs button {
+  flex: 1; height: 32px; border: 0; border-radius: 8px; background: transparent; cursor: pointer;
+  font: 500 13px/1 var(--sans); color: var(--muted);
+  transition: background-color 150ms var(--ease), color 150ms var(--ease);
+}
+.tabs button:hover { color: var(--text); }
+.tabs button[aria-selected="true"] { background: var(--raised); color: var(--text); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08); }
+.pane { display: flex; flex-direction: column; gap: 8px; }
+.pane[hidden] { display: none; }
+
+/* Scoreboard rows: dot, name, wins, kills */
+.score-row { display: grid; grid-template-columns: 10px 1fr 40px 40px; align-items: center; gap: 10px; }
+.score-head { padding: 0 12px; }
+.score-row > :nth-child(3), .score-row > :nth-child(4) { text-align: right; }
+.players li.score-row { display: grid; }
+.players .num { font: 500 13px/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--text-2); }
+.players .tag { margin-left: 6px; }
+
+/* Look */
+.sub-label { font-size: 13px; color: var(--text-2); }
+.swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 8px; }
+.swatches button {
+  aspect-ratio: 1; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0;
+  box-shadow: inset 0 0 0 1px rgba(7, 8, 13, 0.3); transition: border-color 150ms var(--ease), opacity 150ms var(--ease);
+}
+.swatches button[aria-pressed="true"] { border-color: var(--text); }
+.swatches button:disabled { opacity: 0.2; cursor: not-allowed; }
+.hats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.hats button {
+  height: 32px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg-deep); cursor: pointer;
+  font: 500 12px/1 var(--sans); color: var(--muted); transition: background-color 150ms var(--ease), color 150ms var(--ease);
+}
+.hats button:hover { color: var(--text); }
+.hats button[aria-pressed="true"] { background: var(--raised); color: var(--text); border-color: var(--line-strong); }
+
+/* Footer: emotes + help */
+.side-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.emote-bar { display: flex; gap: 2px; }
+.side-foot .btn { white-space: nowrap; padding: 0 8px; }
+.emote-bar button {
+  position: relative; width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg-deep);
+  font-size: 16px; line-height: 1; cursor: pointer; transition: background-color 150ms var(--ease), transform 120ms var(--ease);
+}
+.emote-bar button:hover { background: var(--raised); }
+.emote-bar button:active { transform: scale(0.94); }
+.emote-bar button span { position: absolute; right: 2px; bottom: 1px; font: 500 9px/1 var(--mono); color: var(--muted); }
+
+/* ---------- How to play ---------- */
+.modal { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 16px; background: rgba(7, 8, 13, 0.55); }
+.modal .card { position: relative; }
+.how { width: min(640px, 100%); max-height: calc(100vh - 32px); overflow: auto; padding: 24px; gap: 20px; animation: rise 300ms var(--ease) both; }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+.how-head { display: flex; align-items: center; justify-content: space-between; }
+.how h2 { margin: 0; font: 500 24px/1.2 var(--sans); }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.steps li { display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 12px; background: var(--raised); }
+.steps b { font-weight: 500; font-size: 15px; }
+.steps p { margin-top: 4px; color: var(--text-2); font-size: 13px; line-height: 20px; }
+.steps kbd { height: 20px; min-width: 20px; padding: 0 4px; font-size: 10px; }
+.steps svg { width: 100%; height: 88px; border-radius: 8px; background: #2a2219; }
+.steps svg .arena { fill: #cdb99b; stroke: #d9a856; stroke-width: 1.5; }
+.steps svg .arena.faded { fill: none; stroke-dasharray: 4 4; opacity: 0.6; }
+.steps svg .ghost { fill: none; stroke: #7a8296; stroke-dasharray: 2 2; }
+.steps svg .you { fill: var(--accent); stroke: #fff3e6; stroke-width: 1.5; }
+.steps svg .other { fill: #3e8ed0; }
+.steps svg .hit { fill: #e5484d; stroke: #fff; stroke-width: 1.5; }
+.steps svg .ripple { fill: none; stroke: #fff3e6; stroke-width: 1.5; transform-origin: 62px 38px; animation: ripple 1.6s var(--ease) infinite; }
+@keyframes ripple { from { transform: scale(1); opacity: 0.9; } to { transform: scale(3); opacity: 0; } }
+.steps svg .aim { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.steps svg .turn { fill: none; stroke: #7a5b3a; stroke-width: 1.5; }
+.steps svg .beam { stroke: #fff3e6; stroke-width: 2.5; stroke-linecap: round; }
+.steps svg .falling { stroke: #8f7a66; stroke-width: 4; stroke-linecap: round; }
+.how-keys { display: flex; flex-wrap: wrap; gap: 8px 20px; color: var(--text-2); font-size: 13px; }
+.how-keys span { display: inline-flex; align-items: center; gap: 4px; }
+.how > .btn.primary { align-self: flex-end; min-width: 120px; }
+@media (max-width: 640px) { .steps { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .steps svg .ripple { animation: none; } }
+
+/* Kill feed */
+#feed .verb { color: var(--muted); }
