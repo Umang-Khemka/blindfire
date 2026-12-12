@@ -1,0 +1,12 @@
+# Render Blueprint: one always-on Node web service (rooms live in memory, so keep it to a single instance).
+services:
+  - type: web
+    name: blindfire
+    runtime: node
+    plan: free
+    # Pick the region closest to your players: oregon, ohio, virginia, frankfurt, singapore
+    region: oregon
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /
+    autoDeploy: true
