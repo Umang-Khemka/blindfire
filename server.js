@@ -212,15 +212,20 @@ io.on('connection', socket => {
     io.to(room.code).emit('pew', { shot: { id: p.id, x: p.x, z: p.z, a: p.a, color: p.color }, hit });
   });
 
-  socket.on('disconnect', () => {
-    const p = room && room.players.get(socket.id);
+  // Leave button (stays connected, can create/join again) and closing the tab both end up here.
+  function leaveRoom() {
+    const r = room, p = r && r.players.get(socket.id);
     if (!p) return;
-    room.players.delete(socket.id);
-    io.to(room.code).emit('feed', { name: p.name, color: p.color, kind: 'left' });
-    if (room.players.size === 0) return rooms.delete(room.code);
-    if (room.hostId === socket.id) room.hostId = room.players.keys().next().value;
-    if (!['lobby', 'over'].includes(room.phase)) checkWin(room);
-  });
+    room = null;
+    socket.leave(r.code);
+    r.players.delete(socket.id);
+    io.to(r.code).emit('feed', { name: p.name, color: p.color, kind: 'left' });
+    if (r.players.size === 0) return rooms.delete(r.code);
+    if (r.hostId === socket.id) r.hostId = r.players.keys().next().value;
+    if (!['lobby', 'over'].includes(r.phase)) checkWin(r);
+  }
+  socket.on('leave', leaveRoom);
+  socket.on('disconnect', leaveRoom);
 });
 
 const PORT = process.env.PORT || 3000;

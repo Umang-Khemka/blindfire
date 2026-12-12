@@ -437,8 +437,20 @@ $('joinBtn').onclick = () => {
 $('code').addEventListener('keydown', e => e.key === 'Enter' && $('joinBtn').click());
 $('name').addEventListener('keydown', e => e.key === 'Enter' && ($('code').value ? $('joinBtn') : $('createBtn')).click());
 $('startBtn').onclick = () => socket.emit('start');
-// Leaving = drop the connection; the server tells the room "X left".
-$('leaveBtn').onclick = $('hudLeave').onclick = () => location.reload();
+// Leave in place (no reload) so the audio context stays unlocked and the menu music keeps playing.
+function leaveToMenu() {
+  socket.emit('leave');
+  myId = null; state = null; lastPhase = null; needSync = false; shrinkEndAt = 0;
+  for (const av of avatars.values()) scene.remove(av.g);
+  avatars.clear();
+  radii = [18, 14.5, 11, 8, 5.5]; buildRing();
+  $('lobby').classList.add('hidden'); $('hud').classList.add('hidden'); $('banner').classList.remove('show');
+  $('menu').classList.remove('hidden'); $('error').textContent = '';
+  document.title = 'Blindfire';
+  applyView();
+  setTrack('calm');
+}
+$('leaveBtn').onclick = $('hudLeave').onclick = leaveToMenu;
 if (navigator.clipboard) {
   $('copyBtn').onclick = () => navigator.clipboard.writeText($('lobbyCode').textContent).then(() => {
     $('copyBtn').textContent = 'Copied';
@@ -492,6 +504,7 @@ socket.on('fire', ({ shots, killed }) => {
   }
   for (const id of killed) killAvatar(id, 'laser');
   setTimeout(() => {
+    if (!state) return; // left during the reveal
     const names = killed.map(nameOf).filter(Boolean);
     if (names.length) banner(`${listNames(names)} ${names.length > 1 ? 'are' : 'is'} out`, `${state.players.filter(p => p.alive).length} left standing`);
     else banner('Nobody was hit', 'Every shot missed');
@@ -532,6 +545,7 @@ function renderLobby() {
 }
 
 socket.on('state', s => {
+  if (!myId) return; // a snapshot still in flight after leaving
   state = s;
   setTrack(['move', 'lock', 'fire'].includes(s.phase) ? 'tense' : 'calm');
   const mine = s.players.find(p => p.id === myId);
