@@ -9,7 +9,7 @@ const $ = id => document.getElementById(id);
 const PLAYER_R = 0.6, GUN_Y = 1.0, SCALE = 1.3, GUN_H = GUN_Y * SCALE, SECTORS = 16, THICK = 2.2;
 const ACCENT = '#ff7a3d';
 
-let myId = null, radii = [18, 14.5, 11, 8, 5.5], state = null, lastPhase = null, needSync = false;
+let myId = null, roomCode = null, radii = [18, 14.5, 11, 8, 5.5], state = null, lastPhase = null, needSync = false;
 let phaseTotal = 1, phaseEndAt = 0, shrinkEndAt = 0;
 const me = { x: 0, z: 0, a: 0 };
 
@@ -486,6 +486,7 @@ const nameOf = id => state?.players.find(p => p.id === id)?.name;
 
 $('name').value = localStorage.getItem('lr-name') || '';
 const getName = () => { const n = $('name').value.trim(); localStorage.setItem('lr-name', n); return n; };
+$('name').addEventListener('change', () => { getName(); hello(); });
 $('createBtn').onclick = () => { if (!getName()) return ($('error').textContent = 'Enter a display name'); socket.emit('create', { name: getName() }); };
 $('joinBtn').onclick = () => {
   if (!getName()) return ($('error').textContent = 'Enter a display name');
@@ -498,7 +499,8 @@ $('startBtn').onclick = () => socket.emit('start');
 // Leave in place (no reload) so the audio context stays unlocked and the menu music keeps playing.
 function leaveToMenu() {
   socket.emit('leave');
-  myId = null; state = null; lastPhase = null; needSync = false; shrinkEndAt = 0;
+  myId = null; roomCode = null; state = null; lastPhase = null; needSync = false; shrinkEndAt = 0;
+  $('chat').classList.add('hidden'); document.body.classList.remove('in-room'); $('chatInput').blur();
   for (const av of avatars.values()) scene.remove(av.g);
   avatars.clear();
   radii = [18, 14.5, 11, 8, 5.5]; buildRing();
@@ -536,7 +538,8 @@ socket.on('emote', ({ id, i }) => showEmote(id, i));
 
 socket.on('err', msg => { $('error').textContent = msg; $('lobbyMsg').textContent = msg; });
 socket.on('joined', d => {
-  myId = d.id; radii = d.radii; buildRing(); needSync = true;
+  myId = d.id; roomCode = d.code; radii = d.radii; buildRing(); needSync = true;
+  $('chatLog').replaceChildren(); $('chat').classList.remove('hidden'); document.body.classList.add('in-room');
   $('menu').classList.add('hidden');
   $('lobbyCode').textContent = d.code;
   document.title = `Blindfire · ${d.code}`;
@@ -707,6 +710,13 @@ function renderLobby() {
     const tag = document.createElement('span'); tag.className = 'meta tag';
     tag.textContent = [p.id === state.hostId && 'host', p.id === myId && 'you'].filter(Boolean).join(' · ');
     nm.append(tag);
+    if (p.code && p.code !== myCode && !friendOf(p.code)) {
+      const add = document.createElement('button'); add.className = 'btn ghost small add';
+      add.textContent = requested.has(p.code) ? 'Sent' : 'Add friend';
+      add.disabled = requested.has(p.code);
+      add.onclick = () => sendRequest(p.code);
+      nm.append(add);
+    }
     const w = document.createElement('span'); w.className = 'num'; w.textContent = p.wins;
     const k = document.createElement('span'); k.className = 'num'; k.textContent = p.kills;
     li.append(dot, nm, w, k);
@@ -776,6 +786,7 @@ socket.on('state', s => {
       ? 'Keep watching. You’ll be back in this room’s waiting room when the game ends.'
       : 'Watch this game. You’ll join the waiting room when it ends.';
   }
+  $('chatInput').placeholder = watching ? 'Only other spectators see this' : 'Press Enter to chat';
   $('lobby').classList.toggle('hidden', s.phase !== 'lobby');
   if (s.phase === 'lobby') renderLobby();
   $('phase').textContent = { move: 'Hide and aim', lock: 'Locked', fire: 'Firing', over: 'Game over' }[s.phase] || '';
@@ -795,6 +806,7 @@ const shoot = () => state?.phase === 'lobby' && socket.emit('shoot');
 renderer.domElement.addEventListener('pointerdown', e => e.button === 0 && shoot());
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || !$('howto').classList.contains('hidden')) return;
+  if (e.key === 'Enter' && roomCode && e.target === document.body) { e.preventDefault(); keys.clear(); $('chatInput').focus(); return; }
   if (e.code === 'Space') { e.preventDefault(); shoot(); }
   if (/^Digit[1-6]$/.test(e.code)) sendEmote(+e.code.slice(5) - 1);
 });
@@ -952,3 +964,167 @@ renderer.setAnimationLoop(() => {
   updateHud(now);
   renderer.render(scene, camera);
 });
+
+// ---------- Chat ----------
+// The server decides who hears what: during a game, the eliminated and spectators only reach each other.
+$('chatInput').addEventListener('keydown', e => {
+  e.stopPropagation();
+  if (e.key === 'Escape') return e.target.blur();
+  if (e.key !== 'Enter') return;
+  const text = e.target.value.trim();
+  if (text) socket.emit('chat', text);
+  e.target.value = '';
+  e.target.blur();
+});
+$('chatInput').addEventListener('focus', () => keys.clear());
+socket.on('chat', ({ name, color, text, watching }) => {
+  const li = document.createElement('li');
+  const dot = document.createElement('span'); dot.className = 'dot'; dot.style.cssText = `display:inline-block;margin-right:6px;background:${color}`;
+  const who = document.createElement('span'); who.className = 'who'; who.textContent = name;
+  li.append(dot);
+  if (watching) { const t = document.createElement('span'); t.className = 'out-tag'; t.textContent = 'spectator'; li.append(t); }
+  li.append(who, document.createTextNode(text));
+  const log = $('chatLog'), atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 24;
+  log.append(li);
+  while (log.children.length > 60) log.firstChild.remove();
+  if (atBottom) log.scrollTop = log.scrollHeight;
+});
+
+// ---------- Friends: a code per browser, no accounts; the list is saved in this browser ----------
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 chars, so bytes % 32 is unbiased
+const randStr = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => CODE_CHARS[b % 32]).join('');
+const FRIEND_RE = /^BF-[A-Z0-9]{6}$/;
+let myCode = localStorage.getItem('bf-code'), myKey = localStorage.getItem('bf-key');
+function newIdentity() {
+  myCode = 'BF-' + randStr(6); myKey = randStr(32);
+  localStorage.setItem('bf-code', myCode); localStorage.setItem('bf-key', myKey);
+}
+if (!FRIEND_RE.test(myCode || '') || !myKey) newIdentity();
+let friends = [];
+try { friends = JSON.parse(localStorage.getItem('bf-friends') || '[]').filter(f => FRIEND_RE.test(f?.code)); } catch { friends = []; }
+let friendStatus = {};
+const requested = new Set();
+const friendOf = code => friends.find(f => f.code === code);
+const saveFriends = () => { localStorage.setItem('bf-friends', JSON.stringify(friends)); socket.emit('myFriends', friends.map(f => f.code)); renderFriends(); };
+function hello() {
+  socket.emit('hello', { code: myCode, key: myKey, name: localStorage.getItem('lr-name') || '', friends: friends.map(f => f.code) });
+}
+socket.on('connect', () => { hello(); pollFriends(); });
+socket.on('codeTaken', () => { newIdentity(); hello(); renderFriends(); }); // another browser already owns this code
+
+function pollFriends() {
+  if (!friends.length) return renderFriends();
+  socket.emit('friends', friends.map(f => f.code), res => {
+    friendStatus = res || {};
+    for (const f of friends) if (friendStatus[f.code]?.name) f.name = friendStatus[f.code].name;
+    localStorage.setItem('bf-friends', JSON.stringify(friends));
+    renderFriends();
+  });
+}
+setInterval(pollFriends, 5000);
+
+function addFriend(code, name) {
+  const f = friendOf(code);
+  if (f) f.name = name || f.name; else friends.push({ code, name: name || code });
+  requested.delete(code);
+  saveFriends(); pollFriends();
+  if (state?.phase === 'lobby') renderLobby();
+}
+function sendRequest(raw) {
+  let code = String(raw || '').trim().toUpperCase().replace(/\s/g, '');
+  if (/^[A-Z0-9]{6}$/.test(code)) code = 'BF-' + code;
+  const msg = t => ($('friendMsg').textContent = t);
+  if (!FRIEND_RE.test(code)) return msg('Friend codes look like BF-7K3QXM');
+  if (code === myCode) return msg('That’s your own code');
+  if (friendOf(code)) return msg('You’re already friends');
+  socket.emit('friendReq', { to: code }, res => {
+    if (res === 'sent') { requested.add(code); msg(`Request sent to ${code}`); $('friendCode').value = ''; if (state?.phase === 'lobby') renderLobby(); }
+    else if (res === 'offline') msg('Nobody with that code is online. They need the game open to accept');
+    else if (res === 'slow') msg('One moment, then try again');
+    else msg('Check the code and try again');
+  });
+}
+socket.on('friendAccepted', ({ code, name }) => {
+  if (!requested.has(code) && !friendOf(code)) return; // only people we asked
+  addFriend(code, name);
+  feed([{ text: name }, { text: 'is now your friend', cls: 'joined' }]);
+});
+
+// Requests and invites show as small cards in the corner.
+function notice(text, actions, ms = 30000) {
+  const el = document.createElement('div'); el.className = 'notice';
+  const p = document.createElement('p'); p.textContent = text;
+  const acts = document.createElement('div'); acts.className = 'acts';
+  const close = () => el.remove();
+  for (const [label, kind, fn] of actions) {
+    const b = document.createElement('button'); b.className = `btn small ${kind}`; b.textContent = label;
+    b.onclick = () => { close(); fn?.(); };
+    acts.append(b);
+  }
+  el.append(p, acts);
+  $('notices').append(el);
+  while ($('notices').children.length > 3) $('notices').firstChild.remove();
+  setTimeout(close, ms);
+}
+socket.on('friendReq', ({ code, name }) => {
+  if (friendOf(code)) return socket.emit('friendAccept', { to: code }); // they lost their list: re-add quietly
+  notice(`${name} wants to be friends`, [
+    ['Accept', 'primary', () => { addFriend(code, name); socket.emit('friendAccept', { to: code }); }],
+    ['Ignore', 'ghost'],
+  ]);
+});
+socket.on('invite', ({ code, name, room }) => {
+  if (room === roomCode) return;
+  notice(`${name} invited you to room ${room}`, [['Join', 'primary', () => joinRoom(room)], ['Dismiss', 'ghost']]);
+});
+
+function joinRoom(code) {
+  if (code === roomCode) return;
+  const name = localStorage.getItem('lr-name') || $('name').value.trim();
+  if (myId) leaveToMenu();
+  if (!name) { $('code').value = code; $('error').textContent = 'Enter a display name, then join'; return $('name').focus(); }
+  socket.emit('join', { code, name });
+}
+
+function renderFriends() {
+  $('myCode').textContent = myCode;
+  const online = friends.filter(f => friendStatus[f.code]?.online).length;
+  $('friendsOnline').textContent = online;
+  $('friendsOnline').classList.toggle('hidden', !online);
+  if (!friends.length) {
+    const li = document.createElement('li'); li.className = 'empty';
+    li.textContent = 'No friends yet. Share your code, or use Add friend in a room’s player list';
+    return $('friendList').replaceChildren(li);
+  }
+  const rank = f => (friendStatus[f.code]?.online ? 0 : 1);
+  $('friendList').replaceChildren(...[...friends].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)).map(f => {
+    const st = friendStatus[f.code] || { online: false };
+    const li = document.createElement('li');
+    const dot = document.createElement('span'); dot.className = 'dot ' + (st.online ? 'on' : 'off');
+    const who = document.createElement('span'); who.className = 'who';
+    const nm = document.createElement('span'); nm.textContent = f.name;
+    const sub = document.createElement('span'); sub.className = 'meta';
+    sub.textContent = !st.online ? `Offline · ${f.code}` : !st.room ? 'Online' : st.room === roomCode ? 'In your room' : `${st.playing ? 'Playing' : 'Waiting'} in ${st.room}`;
+    who.append(nm, sub);
+    const acts = document.createElement('span'); acts.className = 'acts';
+    const btn = (label, kind, fn) => { const b = document.createElement('button'); b.className = `btn small ${kind}`; b.textContent = label; b.onclick = fn; acts.append(b); return b; };
+    if (st.online && st.room && st.room !== roomCode) btn('Join', 'secondary', () => { closeFriends(); joinRoom(st.room); });
+    if (st.online && roomCode && st.room !== roomCode) btn('Invite', 'secondary', e => { socket.emit('invite', { to: f.code }); e.target.textContent = 'Invited'; e.target.disabled = true; });
+    btn('Remove', 'ghost', () => { friends = friends.filter(x => x.code !== f.code); saveFriends(); }).setAttribute('aria-label', `Remove ${f.name}`);
+    li.append(dot, who, acts);
+    return li;
+  }));
+}
+const openFriends = () => { $('friends').classList.remove('hidden'); $('friendsBtn').setAttribute('aria-expanded', 'true'); $('friendMsg').textContent = ''; pollFriends(); };
+const closeFriends = () => { $('friends').classList.add('hidden'); $('friendsBtn').setAttribute('aria-expanded', 'false'); };
+$('friendsBtn').onclick = () => ($('friends').classList.contains('hidden') ? openFriends() : closeFriends());
+$('friendsClose').onclick = closeFriends;
+addEventListener('keydown', e => { if (e.key === 'Escape' && !$('friends').classList.contains('hidden')) closeFriends(); });
+$('friendAdd').onclick = () => sendRequest($('friendCode').value);
+$('friendCode').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') sendRequest(e.target.value); });
+if (navigator.clipboard) {
+  $('myCodeCopy').onclick = () => navigator.clipboard.writeText(myCode).then(() => {
+    $('myCodeCopy').textContent = 'Copied'; setTimeout(() => ($('myCodeCopy').textContent = 'Copy'), 1200);
+  });
+} else $('myCodeCopy').classList.add('hidden');
+renderFriends();

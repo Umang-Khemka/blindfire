@@ -44,6 +44,13 @@ const io = new Server(server);
 
 const rooms = new Map();
 
+// ---- Friends (no accounts): each browser keeps a friend code + secret key; lists live in the browser ----
+const FRIEND_CODE = /^BF-[A-Z0-9]{6}$/;
+const online = new Map();   // friend code -> socket
+const codeKeys = new Map(); // friend code -> secret key; first claim wins until the server restarts
+const CHAT_MAX = 200, CHAT_MS = 400, FRIEND_REQ_MS = 1000;
+const inGame = room => ['move', 'lock', 'fire'].includes(room.phase);
+
 function makeCode() {
   const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
   let c;
@@ -170,7 +177,7 @@ function snapshotFor(room, viewer) {
     settings: room.settings,
     radii: room.radii,
     players: [...room.players.values()].map(p => {
-      const o = { id: p.id, name: p.name, color: p.color, hat: p.hat, alive: p.alive, wins: p.wins, kills: p.kills };
+      const o = { id: p.id, code: p.code, name: p.name, color: p.color, hat: p.hat, alive: p.alive, wins: p.wins, kills: p.kills };
       if (reveal || p.id === viewer.id) Object.assign(o, { x: p.x, z: p.z, a: p.a });
       return o;
     }),
@@ -192,10 +199,12 @@ io.on('connection', socket => {
     const used = new Set([...r.players.values()].map(p => p.color));
     const color = COLORS.find(c => !used.has(c)) || COLORS[0];
     // Joining mid-game = spectator until next round.
-    const p = { id: socket.id, name: cleanName(name), color, hat: 'none', x: 0, z: 0, a: 0, alive: false, lastShot: 0, lastEmote: 0, wins: 0, kills: 0 };
+    const p = { id: socket.id, code: socket.data.code || null, name: cleanName(name), color, hat: 'none', x: 0, z: 0, a: 0, alive: false, lastShot: 0, lastEmote: 0, lastChat: 0, wins: 0, kills: 0 };
+    socket.data.name = p.name;
     spawn(r, p);
     r.players.set(socket.id, p);
     room = r;
+    socket.data.room = r;
     socket.join(r.code);
     socket.emit('joined', { code: r.code, id: socket.id, radii: r.radii });
     io.to(r.code).emit('feed', { name: p.name, color, kind: 'joined' });
@@ -280,11 +289,79 @@ io.on('connection', socket => {
     io.to(room.code).emit('emote', { id: p.id, i });
   });
 
+  // Chat. During a game, eliminated players and spectators only reach each other, so they can't tip off the living.
+  socket.on('chat', text => {
+    const p = room && room.players.get(socket.id), now = Date.now();
+    if (!p || typeof text !== 'string' || now - p.lastChat < CHAT_MS) return;
+    text = text.trim().slice(0, CHAT_MAX);
+    if (!text) return;
+    p.lastChat = now;
+    const watching = inGame(room) && !p.alive;
+    const msg = { id: p.id, name: p.name, color: p.color, text, watching };
+    for (const q of room.players.values()) if (!watching || !q.alive) io.to(q.id).emit('chat', msg);
+  });
+
+  // ---- Friends ----
+  socket.on('hello', ({ code, key, name, friends } = {}) => {
+    if (!FRIEND_CODE.test(code) || typeof key !== 'string' || key.length < 16 || key.length > 64) return;
+    const known = codeKeys.get(code);
+    if (known && known !== key) return socket.emit('codeTaken');
+    codeKeys.set(code, key);
+    if (socket.data.code && socket.data.code !== code && online.get(socket.data.code) === socket) online.delete(socket.data.code);
+    online.set(code, socket); // newest tab wins
+    socket.data.code = code;
+    if (name) socket.data.name = cleanName(name);
+    socket.data.friends = new Set(Array.isArray(friends) ? friends.filter(c => FRIEND_CODE.test(c)).slice(0, 200) : []);
+    socket.data.reqFrom ??= new Set();
+    const p = room && room.players.get(socket.id);
+    if (p) p.code = code;
+  });
+  socket.on('myFriends', list => {
+    if (Array.isArray(list)) socket.data.friends = new Set(list.filter(c => FRIEND_CODE.test(c)).slice(0, 200));
+  });
+
+  // Status only for people who have me on their list too (a code alone reveals nothing).
+  socket.on('friends', (codes, ack) => {
+    if (!Array.isArray(codes) || typeof ack !== 'function' || !socket.data.code) return;
+    const out = {};
+    for (const c of codes.slice(0, 200)) {
+      const s = online.get(c);
+      if (!s || !s.data.friends?.has(socket.data.code)) { out[c] = { online: false }; continue; }
+      const r = s.data.room;
+      out[c] = { online: true, name: s.data.name || null, room: r ? r.code : null, playing: r ? inGame(r) : false };
+    }
+    ack(out);
+  });
+
+  socket.on('friendReq', ({ to } = {}, ack = () => {}) => {
+    const me = socket.data.code, now = Date.now();
+    if (!me || !FRIEND_CODE.test(to) || to === me) return ack('invalid');
+    if (now - (socket.data.lastReq || 0) < FRIEND_REQ_MS) return ack('slow');
+    socket.data.lastReq = now;
+    const t = online.get(to);
+    if (!t) return ack('offline');
+    t.data.reqFrom.add(me);
+    t.emit('friendReq', { code: me, name: socket.data.name || 'Player' });
+    ack('sent');
+  });
+  socket.on('friendAccept', ({ to } = {}) => {
+    const me = socket.data.code;
+    if (!me || !socket.data.reqFrom?.has(to)) return; // can only accept a real request
+    socket.data.reqFrom.delete(to);
+    online.get(to)?.emit('friendAccepted', { code: me, name: socket.data.name || 'Player' });
+  });
+  socket.on('invite', ({ to } = {}) => {
+    const me = socket.data.code, t = online.get(to);
+    if (!me || !room || !t || !t.data.friends?.has(me)) return;
+    t.emit('invite', { code: me, name: socket.data.name || 'Player', room: room.code });
+  });
+
   // Leave button (stays connected, can create/join again) and closing the tab both end up here.
   function leaveRoom() {
     const r = room, p = r && r.players.get(socket.id);
     if (!p) return;
     room = null;
+    socket.data.room = null;
     socket.leave(r.code);
     r.players.delete(socket.id);
     io.to(r.code).emit('feed', { name: p.name, color: p.color, kind: 'left' });
@@ -293,7 +370,10 @@ io.on('connection', socket => {
     if (!['lobby', 'over'].includes(r.phase)) checkWin(r);
   }
   socket.on('leave', leaveRoom);
-  socket.on('disconnect', leaveRoom);
+  socket.on('disconnect', () => {
+    leaveRoom();
+    if (socket.data.code && online.get(socket.data.code) === socket) online.delete(socket.data.code);
+  });
 });
 
 const PORT = process.env.PORT || 3000;

@@ -1,4 +1,4 @@
-﻿// Self-check: 2 bots, A aims at B -> B eliminated at fire, A wins. Run with the server up: node test.js
+// Self-check: 2 bots, A aims at B -> B eliminated at fire, A wins. Run with the server up: node test.js
 const { io } = require('socket.io-client');
 const assert = require('assert');
 const URL = process.env.URL || 'http://localhost:3000';
@@ -17,8 +17,49 @@ solo.on('joined', ({ code }) => {
   solo.emit('start');
   solo.on('started', () => watcher.emit('join', { code, name: 'Watcher' }));
 });
-watcher.on('joined', () => setTimeout(() => solo.disconnect(), 200));
+// Chat: a spectator's message mid-game reaches only other spectators; a living player's reaches everyone.
+const heard = { solo: [], watcher: [] };
+solo.on('chat', m => heard.solo.push(m.text));
+watcher.on('chat', m => heard.watcher.push(m.text));
+watcher.on('joined', () => {
+  setTimeout(() => { watcher.emit('chat', 'he is by the edge'); solo.emit('chat', 'hi'); }, 100);
+  setTimeout(() => {
+    assert.deepStrictEqual(heard.solo, ['hi'], 'living player must not hear spectators');
+    assert.deepStrictEqual(heard.watcher.sort(), ['he is by the edge', 'hi'], 'spectator hears both');
+    solo.disconnect();
+  }, 400);
+});
 const soloDone = new Promise(res => watcher.on('feed', f => f.kind === 'left' && f.name === 'Solo' && res()));
+
+// Friends: request, accept, status only when mutual, invites, and a code can't be hijacked.
+const f1 = io(URL), f2 = io(URL), thief = io(URL);
+const C1 = 'BF-AAAAA1', C2 = 'BF-BBBBB2';
+f1.emit('hello', { code: C1, key: 'key-one-0123456789', name: 'Fay', friends: [] });
+f2.emit('hello', { code: C2, key: 'key-two-0123456789', name: 'Gus', friends: [] });
+const friendsDone = new Promise((res, rej) => {
+  setTimeout(() => {
+    thief.emit('hello', { code: C1, key: 'wrong-key-0123456789' });
+    thief.on('codeTaken', () => {
+      f2.on('friendReq', r => { assert.strictEqual(r.code, C1); f2.emit('myFriends', [C1]); f2.emit('friendAccept', { to: C1 }); });
+      f1.emit('friends', [C2], st => {
+        assert.strictEqual(st[C2].online, false, 'not on their list yet: no status');
+        f1.emit('friendReq', { to: C2 }, ack => assert.strictEqual(ack, 'sent'));
+      });
+    });
+  }, 200);
+  f1.on('friendAccepted', ({ code, name }) => {
+    assert.strictEqual(code, C2); assert.strictEqual(name, 'Gus');
+    f1.emit('myFriends', [C2]);
+    f2.emit('create', { name: 'Gus' });
+    f2.on('joined', ({ code }) => f1.emit('friends', [C2], st2 => {
+      try {
+        assert.deepStrictEqual(st2[C2], { online: true, name: 'Gus', room: code, playing: false }, 'mutual friends see each other');
+        f2.emit('invite', { to: C1 });
+        f1.on('invite', inv => { assert.strictEqual(inv.room, code); res(); });
+      } catch (e) { rej(e); }
+    }));
+  });
+});
 
 a.emit('create', { name: 'Alice' });
 a.on('joined', ({ code }) => b.emit('join', { code, name: 'Bob' }));
@@ -102,7 +143,7 @@ a.on('over', ({ winner }) => {
     assert.strictEqual(alice.wins, 1, 'scoreboard: Alice has 1 win');
     assert.strictEqual(alice.kills, 1, 'scoreboard: Alice has 1 kill');
     assert.ok(stA.players.every(p => p.x !== undefined), 'everyone visible in waiting room');
-    soloDone.then(() => { console.log('PASS'); process.exit(0); });
+    Promise.all([soloDone, friendsDone]).then(() => { console.log('PASS'); process.exit(0); }, e => { console.error(e); process.exit(1); });
   }, 5600);
 });
 setTimeout(() => { console.error('TIMEOUT', started); process.exit(1); }, 45000);

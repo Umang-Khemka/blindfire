@@ -29,6 +29,8 @@
 - **Rooms with a code:** a free-roam waiting room with practice lasers, a join/leave feed, and a host who starts whenever they're ready
 - **Host game settings:** speed, aim speed, phase times, laser width, piercing, arena size, when the edge falls, footsteps
 - **Scoreboard and kill feed:** wins and kills for each player across games, and "Riya zapped Kabir" after every fire
+- **Room chat:** once you're out, your messages only reach other spectators, so nobody can give away where the living are hiding
+- **Friends:** a friend code for each browser, online status, one-click Join, and invites. No account needed
 - **Looks and emotes:** 12 colors, 6 hats, and 6 emotes
 - **Music and sound:** a groove in the menu and a quieter, tense track during rounds, all synthesized in the browser
 - **How to play:** a short illustrated guide for first-time players
@@ -59,6 +61,20 @@ New players see a short illustrated **How to play** guide the first time they en
 - **Settings:** the host's game settings (below).
 - **Emotes:** press <kbd>1</kbd>–<kbd>6</kbd> or click the emote bar to show a bubble above your character. Emotes work in the waiting room and on the winner screen, not while hiding.
 
+### Chat
+
+Press <kbd>Enter</kbd> to chat with your room, <kbd>Enter</kbd> again to send, <kbd>Esc</kbd> to cancel. In the waiting room and on the winner screen everyone sees everything. During a game, living players reach everyone, but eliminated players and spectators reach only each other, so they can't tip anyone off.
+
+### Friends
+
+Open the **friends** button next to the music button.
+
+- Each browser gets its own friend code, like `BF-7K3QXM`. Share it, or press **Add friend** next to someone in a room's player list.
+- They get a request and accept it. Both of you need the game open at the time.
+- Your list shows who is online and which room they're in. **Join** takes you to their room, and **Invite** sends them a card to join yours.
+- Friends are saved in your browser, with no account. A different browser or device starts with an empty list and a new code. Clearing site data removes them too.
+- Only people who have you on their list too can see whether you're online.
+
 ### Game settings
 
 Before each game, the host can change these in the waiting room. Everyone sees the choices, and they're locked once the game starts.
@@ -83,6 +99,7 @@ Before each game, the host can change these in the waiting room. Everyone sees t
 | Mouse | Aim |
 | Click / <kbd>Space</kbd> | Practice shot (waiting room only) |
 | <kbd>1</kbd>–<kbd>6</kbd> | Emotes (waiting room and winner screen) |
+| <kbd>Enter</kbd> | Chat |
 | Speaker button (top left) | Music on/off |
 
 ## Screenshots
@@ -146,7 +163,7 @@ With the server running in one terminal:
 npm test
 ```
 
-Two bot players join a room. The test checks host-only settings, colors and hats, emotes, that hidden players aren't revealed, that waiting-room shots register a hit, footstep ripples, that a laser eliminates the right player with the kill reported, the winner, the scoreboard, and that everyone returns to the waiting room. It takes about 25 seconds.
+Two bot players join a room. The test checks who hears spectator chat, friend requests, status and invites, host-only settings, colors and hats, emotes, that hidden players aren't revealed, that waiting-room shots register a hit, footstep ripples, that a laser eliminates the right player with the kill reported, the winner, the scoreboard, and that everyone returns to the waiting room. It takes about 25 seconds.
 
 ## Known limits
 

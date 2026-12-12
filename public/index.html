@@ -110,6 +110,37 @@
   </div>
   <ul id="feed" aria-live="polite"></ul>
 
+  <section id="chat" class="chat hidden" aria-label="Room chat">
+    <ul id="chatLog" class="chat-log" aria-live="polite"></ul>
+    <input id="chatInput" maxlength="200" placeholder="Press Enter to chat" autocomplete="off" aria-label="Chat message">
+  </section>
+
+  <button id="friendsBtn" class="btn ghost icon corner" aria-expanded="false" aria-controls="friends" aria-label="Friends" title="Friends">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" />
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" />
+    </svg>
+    <span id="friendsOnline" class="badge hidden"></span>
+  </button>
+  <aside id="friends" class="card friends hidden" aria-label="Friends">
+    <div class="side-head">
+      <span class="label">Friends</span>
+      <button id="friendsClose" class="btn ghost small">Close</button>
+    </div>
+    <div class="my-code">
+      <span class="meta">Your friend code</span>
+      <span id="myCode" class="my-code-val"></span>
+      <button id="myCodeCopy" class="btn ghost small">Copy</button>
+    </div>
+    <div class="row">
+      <input id="friendCode" maxlength="9" placeholder="Friend code" autocomplete="off" aria-label="Friend code">
+      <button id="friendAdd" class="btn secondary">Add</button>
+    </div>
+    <p id="friendMsg" class="hint" role="status"></p>
+    <ul id="friendList" class="friend-list"></ul>
+  </aside>
+  <div id="notices" class="notices" aria-live="polite"></div>
+
   <button id="musicBtn" class="btn ghost icon" aria-label="Music" aria-pressed="true" title="Music on/off">
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z" />
