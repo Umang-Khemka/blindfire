@@ -10,6 +10,7 @@ const FIRE_MS = 4000;                  // lasers + reveal
 const SHRINK_WARN_MS = 5000;           // edge flashes this long into the next move phase, then drops
 const OVER_MS = 5000;                  // winner screen, then back to the waiting room
 const LOBBY_SHOT_MS = 400;             // fire-rate limit for fun lasers in the waiting room
+const LOCK_GRACE_MS = 500;             // after the lock, still accept in-flight moves so the final spot matches the player's screen
 const MAX_PLAYERS = 12;
 const HATS = ['none', 'cap', 'crown', 'party', 'halo', 'antenna'];
 const EMOTE_COUNT = 6;
@@ -142,7 +143,11 @@ function tick(room) {
   }
   if (!room.phaseEnd || now < room.phaseEnd) return;
   if (room.phase === 'over') toLobby(room);
-  else if (room.phase === 'move') setPhase(room, 'lock', room.settings.lockSec * 1000);
+  else if (room.phase === 'move') {
+    setPhase(room, 'lock', room.settings.lockSec * 1000);
+    room.lockAt = now;
+    for (const p of room.players.values()) { p.lockX = p.x; p.lockZ = p.z; }
+  }
   else if (room.phase === 'lock') { resolveFire(room); setPhase(room, 'fire', FIRE_MS); }
   else if (room.phase === 'fire') {
     if (checkWin(room)) return;
@@ -230,7 +235,13 @@ io.on('connection', socket => {
     const p = room && room.players.get(socket.id);
     if (!p || ![x, z, a].every(Number.isFinite)) return;
     const lobby = room.phase === 'lobby';
-    if (lobby || (p.alive && room.phase === 'move')) {
+    const grace = p.alive && room.phase === 'lock' && Date.now() - room.lockAt < LOCK_GRACE_MS;
+    if (grace) {
+      // Late moves: only as far as the player could walk in the grace window.
+      const max = room.settings.speed * (LOCK_GRACE_MS + 100) / 1000, dx = x - p.lockX, dz = z - p.lockZ, d = Math.hypot(dx, dz);
+      if (d > max) { x = p.lockX + dx * max / d; z = p.lockZ + dz * max / d; }
+    }
+    if (lobby || (p.alive && room.phase === 'move') || grace) {
       const R = room.radii[room.ringIndex] - PLAYER_R, d = Math.hypot(x, z);
       const k = d > R ? R / d : 1;
       p.x = x * k; p.z = z * k;

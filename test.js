@@ -72,7 +72,20 @@ a.on('started', () => {
   }, 500);
 });
 
-a.on('fire', ({ killed, kills }) => {
+// Lock grace: moves still in flight when the lock starts are accepted, but only a short walking distance.
+let lockSent = false;
+b.on('state', st => {
+  if (st.phase !== 'lock' || lockSent) return;
+  lockSent = true;
+  b.emit('input', { x: 8.4, z: 0.2, a: Math.PI / 2 });  // Bob's real final spot, arriving just after the lock
+  a.emit('input', { x: -20, z: 0, a: 0 });             // Alice tries to teleport 20 units: capped
+});
+
+a.on('fire', ({ killed, kills, shots }) => {
+  const shotOf = id => shots.find(s => s.id === id);
+  assert.ok(Math.abs(shotOf(b.id).x - 8.4) < 0.01, 'final spot sent right after the lock is used for firing');
+  const ax = shotOf(a.id).x;
+  assert.ok(ax < 0 && ax > -4, `late move capped to a short walk (got ${ax})`);
   assert.deepStrictEqual(killed, [b.id], 'only B should die');
   assert.deepStrictEqual(kills, [{ by: a.id, victim: b.id }], 'kill feed: Alice zapped Bob');
   assert.ok(ripples.some(r => Math.abs(r.x - 8) < 0.01), 'walking left a ripple');

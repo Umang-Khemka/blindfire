@@ -734,7 +734,10 @@ socket.on('state', s => {
       else if (lastPhase === 'fire') banner('Hide and aim', 'New round. Find a new spot');
       else banner('Hide and aim', 'Nobody can see you. Pick a spot and line up a shot', 2600);
     }
-    if (s.phase === 'lock' && mine?.alive) banner('Locked in place', 'You can still turn your gun', 2000);
+    if (s.phase === 'lock' && mine?.alive) {
+      banner('Locked in place', 'You can still turn your gun', 2000);
+      socket.emit('input', me); // send the exact spot we stopped on, so the server's final position matches the screen
+    }
     if (s.phase === 'lobby') playedThisGame = false;
     if (s.phase === 'lobby' && lastPhase !== null) resetWorld();
     lastPhase = s.phase;
