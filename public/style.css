@@ -270,3 +270,14 @@ kbd {
 
 /* Kill feed */
 #feed .verb { color: var(--muted); }
+
+/* ---------- Eliminated: spectate or go home ---------- */
+.out-card {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 15;
+  display: flex; align-items: center; gap: 16px; width: min(480px, calc(100vw - 32px)); padding: 12px 12px 12px 16px;
+  background: rgba(17, 20, 28, 0.92); border: 1px solid var(--line); border-radius: 14px;
+  animation: rise 300ms var(--ease) both;
+}
+.out-card b { font-weight: 500; font-size: 15px; }
+.out-card p { color: var(--text-2); font-size: 13px; line-height: 18px; margin-top: 2px; }
+.out-card .btn { flex: none; }

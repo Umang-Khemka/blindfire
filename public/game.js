@@ -502,13 +502,13 @@ function leaveToMenu() {
   for (const av of avatars.values()) scene.remove(av.g);
   avatars.clear();
   radii = [18, 14.5, 11, 8, 5.5]; buildRing();
-  $('lobby').classList.add('hidden'); $('hud').classList.add('hidden'); $('banner').classList.remove('show');
+  $('lobby').classList.add('hidden'); $('hud').classList.add('hidden'); $('outCard').classList.add('hidden'); $('banner').classList.remove('show');
   $('menu').classList.remove('hidden'); $('error').textContent = '';
   document.title = 'Blindfire';
   applyView();
   setTrack('calm');
 }
-$('leaveBtn').onclick = $('hudLeave').onclick = leaveToMenu;
+$('leaveBtn').onclick = $('hudLeave').onclick = $('outLeave').onclick = leaveToMenu;
 if (navigator.clipboard) {
   $('copyBtn').onclick = () => navigator.clipboard.writeText($('lobbyCode').textContent).then(() => {
     $('copyBtn').textContent = 'Copied';
@@ -551,7 +551,8 @@ function resetWorld() {
   buildRing(); needSync = true;
   for (const av of avatars.values()) { av.dying = 0; av.g.rotation.set(0, 0, 0); av.g.position.y = 0; av.bodyMat.emissiveIntensity = 0; }
 }
-socket.on('started', d => { radii = d.radii; resetWorld(); });
+let playedThisGame = false; // false = joined mid-game, so watching rather than eliminated
+socket.on('started', d => { radii = d.radii; resetWorld(); playedThisGame = true; });
 
 socket.on('pew', ({ shot, hit }) => {
   fireLaser(shot);
@@ -734,6 +735,7 @@ socket.on('state', s => {
       else banner('Hide and aim', 'Nobody can see you. Pick a spot and line up a shot', 2600);
     }
     if (s.phase === 'lock' && mine?.alive) banner('Locked in place', 'You can still turn your gun', 2000);
+    if (s.phase === 'lobby') playedThisGame = false;
     if (s.phase === 'lobby' && lastPhase !== null) resetWorld();
     lastPhase = s.phase;
     applyView();
@@ -753,7 +755,8 @@ socket.on('state', s => {
       Object.assign(fresh, { x: av.x, z: av.z, a: av.a, hasPos: av.hasPos });
       av = fresh;
     }
-    if (av.wasAlive && !p.alive && !av.dying) killAvatar(p.id, 'laser');
+    // Everyone is "not alive" in the waiting room; that's not a death, so no death animation there.
+    if (av.wasAlive && !p.alive && !av.dying && s.phase !== 'lobby') killAvatar(p.id, 'laser');
     av.wasAlive = p.alive;
     av.hasPos = p.x !== undefined;
     if (av.hasPos && p.id !== myId) { av.x = p.x; av.z = p.z; av.a = p.a; }
@@ -762,6 +765,14 @@ socket.on('state', s => {
 
   const inGame = ['move', 'lock', 'fire'].includes(s.phase);
   $('hud').classList.toggle('hidden', !inGame && s.phase !== 'over');
+  const watching = mine && !mine.alive && inGame; // eliminated or joined mid-game: spectate or go home
+  $('outCard').classList.toggle('hidden', !watching);
+  if (watching) {
+    $('outTitle').textContent = playedThisGame ? 'You’re out' : 'Game in progress';
+    $('outText').textContent = playedThisGame
+      ? 'Keep watching. You’ll be back in this room’s waiting room when the game ends.'
+      : 'Watch this game. You’ll join the waiting room when it ends.';
+  }
   $('lobby').classList.toggle('hidden', s.phase !== 'lobby');
   if (s.phase === 'lobby') renderLobby();
   $('phase').textContent = { move: 'Hide and aim', lock: 'Locked', fire: 'Firing', over: 'Game over' }[s.phase] || '';
