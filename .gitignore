@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Logs and runtime files
+*.log
+npm-debug.log*
+*.pid
+
+# Environment / secrets
+.env
+.env.*
+
+# Build output (e.g. packaged exe)
+dist/
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

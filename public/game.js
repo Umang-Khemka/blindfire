@@ -1,0 +1,608 @@
+import * as THREE from 'three';
+import { io } from '/socket.io/socket.io.esm.min.js';
+
+// Name labels are drawn on canvases, so wait (briefly) for the UI font.
+await Promise.race([document.fonts.load('500 44px "Space Grotesk"'), new Promise(r => setTimeout(r, 1500))]);
+
+const socket = io();
+const $ = id => document.getElementById(id);
+const SPEED = 6, PLAYER_R = 0.6, GUN_Y = 1.0, SCALE = 1.3, GUN_H = GUN_Y * SCALE, SECTORS = 16, THICK = 2.2;
+const ACCENT = '#ff7a3d';
+
+let myId = null, radii = [18, 14.5, 11, 8, 5.5], state = null, lastPhase = null, needSync = false;
+let phaseTotal = 1, phaseEndAt = 0, shrinkEndAt = 0;
+const me = { x: 0, z: 0, a: 0 };
+
+// ---------- Renderer ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+
+// ---------- Golden-hour sky ----------
+const SUN = new THREE.Vector3(-0.55, 0.3, -0.78).normalize();
+const skyMat = new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false,
+  uniforms: { sunDir: { value: SUN } },
+  vertexShader: `varying vec3 vDir;
+    void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `varying vec3 vDir; uniform vec3 sunDir;
+    void main() {
+      float y = vDir.y;
+      vec3 zenith = vec3(0.10, 0.15, 0.32), horizon = vec3(1.0, 0.64, 0.38), below = vec3(0.84, 0.69, 0.66);
+      vec3 col = y > 0.0 ? mix(horizon, zenith, pow(y, 0.5)) : mix(horizon, below, pow(-y, 0.5));
+      float s = max(dot(vDir, sunDir), 0.0);
+      col += vec3(1.0, 0.72, 0.42) * pow(s, 6.0) * 0.5 + vec3(1.0, 0.92, 0.8) * pow(s, 600.0) * 2.0;
+      gl_FragColor = vec4(col, 1.0);
+    }`,
+});
+const sky = new THREE.Mesh(new THREE.SphereGeometry(450, 32, 16), skyMat);
+scene.add(sky);
+{ // Warm reflections for brass and visors, taken from the sky itself
+  const pm = new THREE.PMREMGenerator(renderer), envScene = new THREE.Scene();
+  envScene.add(new THREE.Mesh(sky.geometry, skyMat));
+  scene.environment = pm.fromScene(envScene, 0.04, 0.1, 1000).texture;
+  scene.environmentIntensity = 0.55;
+}
+scene.fog = new THREE.Fog('#d6ada2', 70, 240);
+
+scene.add(new THREE.HemisphereLight('#a9bce8', '#b97a52', 0.7));
+const sunLight = new THREE.DirectionalLight('#ffd3a3', 3.2);
+sunLight.position.set(-20, 34, -16);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.set(2048, 2048);
+sunLight.shadow.bias = -0.0004;
+sunLight.shadow.normalBias = 0.03;
+Object.assign(sunLight.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, near: 1, far: 110 });
+scene.add(sunLight);
+
+// ---------- Cloud sea (one instanced mesh) ----------
+const CLOUDS = 70, PUFFS = 7, cloudData = [];
+const cloudMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 14, 10), new THREE.MeshLambertMaterial({ color: '#fff3e6', emissive: '#ecc7bb', emissiveIntensity: 0.45 }), CLOUDS * PUFFS);
+for (let c = 0; c < CLOUDS; c++) {
+  const r = 30 + Math.random() * 150, t = Math.random() * Math.PI * 2, speed = 0.6 + Math.random() * 0.8;
+  const cx = Math.cos(t) * r, cy = -16 - Math.random() * 36, cz = Math.sin(t) * r;
+  for (let j = 0; j < PUFFS; j++) {
+    const s = 2.5 + Math.random() * 4;
+    cloudData.push({ x: cx + (Math.random() - 0.5) * 12, y: cy + Math.random() * 2, z: cz + (Math.random() - 0.5) * 7, sx: s * 1.5, sy: s * 0.7, sz: s, speed });
+  }
+}
+cloudMesh.frustumCulled = false;
+scene.add(cloudMesh);
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _s = new THREE.Vector3();
+function updateClouds(t) {
+  cloudData.forEach((d, i) => {
+    const x = (((d.x + t * d.speed + 190) % 380) + 380) % 380 - 190;
+    cloudMesh.setMatrixAt(i, _m.compose(_v.set(x, d.y, d.z), _q, _s.set(d.sx, d.sy, d.sz)));
+  });
+  cloudMesh.instanceMatrix.needsUpdate = true;
+}
+
+// ---------- Camera ----------
+const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 1000);
+const camGoal = new THREE.Vector3();
+function applyView() {
+  const w = innerWidth, h = innerHeight;
+  camera.aspect = w / h;
+  // Menu: arena sits right of the card. Waiting room: nudge it left of the side panel.
+  if (w > 900 && !myId) camera.setViewOffset(w, h, -w * 0.18, 0, w, h);
+  else if (w > 900 && state?.phase === 'lobby') camera.setViewOffset(w, h, w * 0.08, 0, w, h);
+  else camera.clearViewOffset();
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+}
+addEventListener('resize', applyView); applyView();
+camera.position.set(0, 40, 40);
+
+// ---------- Materials ----------
+function stoneTexture() {
+  const S = 256, c = document.createElement('canvas'); c.width = c.height = S;
+  const g = c.getContext('2d');
+  g.fillStyle = '#cdb99b'; g.fillRect(0, 0, S, S);
+  for (let i = 0; i < 9000; i++) {
+    const s = 1 + Math.random() * 3;
+    g.fillStyle = Math.random() > 0.5 ? `rgba(255,248,235,${Math.random() * 0.08})` : `rgba(60,40,20,${Math.random() * 0.09})`;
+    g.fillRect(Math.random() * S, Math.random() * S, s, s);
+  }
+  g.strokeStyle = 'rgba(70,48,28,0.12)';
+  for (let i = 0; i < 12; i++) {
+    const pts = [[Math.random() * S, Math.random() * S]];
+    for (let k = 0; k < 6; k++) pts.push([pts[k][0] + (Math.random() - 0.5) * 60, pts[k][1] + (Math.random() - 0.5) * 60]);
+    g.lineWidth = 0.5 + Math.random();
+    for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) { // draw 9x so the texture tiles seamlessly
+      g.beginPath(); pts.forEach(([x, y], k) => (k ? g.lineTo : g.moveTo).call(g, x + ox, y + oy)); g.stroke();
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(0.1, 0.1);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+const stone = stoneTexture();
+const sideMat = new THREE.MeshStandardMaterial({ map: stone, color: '#8f7a66', roughness: 1 });
+const brassMat = new THREE.MeshStandardMaterial({ color: '#d9a856', metalness: 0.9, roughness: 0.3 });
+
+const glowTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.25, 'rgba(255,255,255,0.45)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+})();
+
+// ---------- Arena: concentric bands of stone sectors, each band edged with a brass inlay ----------
+const ringGroup = new THREE.Group(); scene.add(ringGroup);
+let bands = [], bandMats = [], bandDropped = [];
+const falling = [];
+
+function sector(r0, r1, t0, t1) {
+  const s = new THREE.Shape();
+  s.absarc(0, 0, r1, t0, t1, false);
+  if (r0 > 0) s.absarc(0, 0, r0, t1, t0, true); else s.lineTo(0, 0);
+  return s;
+}
+function slab(shape, depth, cx, cz, lift, bevel) {
+  const g = new THREE.ExtrudeGeometry(shape, { depth, curveSegments: 8, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 1 });
+  g.rotateX(Math.PI / 2); // shape (x,y) -> world (x,z); top face at y=0, slab hangs below
+  g.translate(-cx, lift, -cz); // pivot at the piece centre so it tumbles when it falls
+  return g;
+}
+
+function buildRing() {
+  for (const f of falling) scene.remove(f.mesh);
+  falling.length = 0;
+  ringGroup.clear();
+  bands = []; bandMats = []; bandDropped = [];
+  radii.forEach((rOut, i) => {
+    const rIn = radii[i + 1] ?? 0;
+    const top = new THREE.MeshStandardMaterial({ map: stone, color: i % 2 ? '#ece2d2' : '#ffffff', roughness: 0.85, emissive: '#ff5a1f', emissiveIntensity: 0 });
+    bandMats.push(top);
+    const pieces = [];
+    for (let s = 0; s < SECTORS; s++) {
+      const t0 = (s / SECTORS) * Math.PI * 2, t1 = ((s + 1) / SECTORS) * Math.PI * 2;
+      const tm = (t0 + t1) / 2, rm = rIn > 0 ? (rIn + rOut) / 2 : rOut * 0.6;
+      const cx = Math.cos(tm) * rm, cz = Math.sin(tm) * rm;
+      const mesh = new THREE.Mesh(slab(sector(rIn > 0 ? rIn + 0.1 : 0, rOut - 0.1, t0 + 0.004, t1 - 0.004), THICK, cx, cz, 0, 0.04), [top, sideMat]);
+      mesh.position.set(cx, 0, cz);
+      mesh.castShadow = mesh.receiveShadow = true;
+      const rim = new THREE.Mesh(slab(sector(rOut - 0.42, rOut - 0.18, t0 + 0.01, t1 - 0.01), 0.05, cx, cz, 0.09, 0), brassMat);
+      rim.receiveShadow = true;
+      mesh.add(rim);
+      ringGroup.add(mesh); pieces.push(mesh);
+    }
+    bands.push(pieces); bandDropped.push(false);
+  });
+}
+buildRing();
+
+function dropBand(i, animate) {
+  if (bandDropped[i] || !bands[i]) return;
+  bandDropped[i] = true;
+  for (const mesh of bands[i]) {
+    if (!animate) { ringGroup.remove(mesh); continue; }
+    const out = mesh.position.clone().setY(0).normalize();
+    falling.push({
+      mesh, t: 0, delay: Math.random() * 0.35,
+      vel: new THREE.Vector3(out.x * 2, 0, out.z * 2),
+      spin: new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(2.5),
+    });
+  }
+}
+
+// ---------- Avatars ----------
+const avatars = new Map();
+const helmetMat = new THREE.MeshStandardMaterial({ color: '#ece6dc', roughness: 0.35 });
+const visorMat = new THREE.MeshStandardMaterial({ color: '#141822', metalness: 0.7, roughness: 0.12 });
+const gearMat = new THREE.MeshStandardMaterial({ color: '#2a2e38', metalness: 0.6, roughness: 0.4 });
+
+function label(name, color) {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 128;
+  const g = c.getContext('2d');
+  g.font = '500 44px "Space Grotesk", system-ui, sans-serif';
+  const w = Math.min(480, g.measureText(name).width + 84), x0 = (512 - w) / 2;
+  g.fillStyle = 'rgba(11,13,20,0.8)'; g.beginPath(); g.roundRect(x0, 24, w, 80, 40); g.fill();
+  g.fillStyle = color; g.beginPath(); g.arc(x0 + 40, 64, 11, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#eef0f5'; g.textBaseline = 'middle'; g.fillText(name, x0 + 62, 66);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+  sp.scale.set(3.4, 0.85, 1); sp.position.y = 2.5; sp.renderOrder = 10;
+  return sp;
+}
+
+function makeAvatar(p) {
+  const g = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.5, emissive: '#ffffff', emissiveIntensity: 0 });
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.4, 0.62, 6, 16), bodyMat);
+  body.position.y = 0.78;
+  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.32, 24, 16), helmetMat);
+  helmet.position.y = 1.55;
+  // Visor band on the front (+x) of the helmet
+  const visor = new THREE.Mesh(new THREE.SphereGeometry(0.335, 24, 12, Math.PI - 0.95, 1.9, Math.PI / 2 - 0.32, 0.5), visorMat);
+  visor.position.y = 1.55;
+  const pack = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.46, 0.42), gearMat);
+  pack.position.set(-0.42, 0.95, 0);
+  const gun = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.15, 0.15), gearMat);
+  gun.position.set(0.55, GUN_Y, 0);
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.3, 12).rotateZ(Math.PI / 2), gearMat);
+  barrel.position.set(0.98, GUN_Y, 0);
+  const emitter = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.06, 16).rotateZ(Math.PI / 2), new THREE.MeshBasicMaterial({ color: p.color }));
+  emitter.position.set(0.86, GUN_Y, 0);
+  for (const m of [body, helmet, visor, pack, gun, barrel]) m.castShadow = true;
+  g.add(body, helmet, visor, pack, gun, barrel, emitter, label(p.name, p.color));
+  g.scale.setScalar(SCALE);
+  g.visible = false;
+  scene.add(g);
+  const av = { g, bodyMat, x: 0, z: 0, a: 0, dying: 0, cause: null, wasAlive: p.alive };
+  if (p.id === myId) {
+    // You-are-here ring and a dashed aim line, both in the accent
+    const mark = new THREE.Mesh(new THREE.RingGeometry(0.74, 0.86, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: ACCENT, transparent: true, opacity: 0.9 }));
+    mark.position.y = 0.12;
+    g.add(mark);
+    const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(1.2, GUN_Y, 0), new THREE.Vector3(45, GUN_Y, 0)]);
+    av.aim = new THREE.Line(geo, new THREE.LineDashedMaterial({ color: ACCENT, dashSize: 0.5, gapSize: 0.35, transparent: true, opacity: 0.75 }));
+    av.aim.computeLineDistances();
+    g.add(av.aim);
+  }
+  avatars.set(p.id, av);
+  return av;
+}
+
+function killAvatar(id, cause) {
+  const av = avatars.get(id);
+  if (!av || av.dying) return;
+  av.dying = performance.now(); av.cause = cause; av.vy = 0;
+  if (cause === 'laser') sparks(av.g.position.x, GUN_H, av.g.position.z, ACCENT, 36, 8);
+}
+
+// ---------- Lasers and sparks ----------
+const lasers = [], bursts = [];
+const additive = (color, opacity) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false });
+
+function fireLaser(s) {
+  const L = 60, g = new THREE.Group();
+  const beam = (r, mat) => {
+    const geo = new THREE.CylinderGeometry(r, r, L, 10, 1, true);
+    geo.rotateZ(-Math.PI / 2); geo.translate(L / 2, 0, 0);
+    return new THREE.Mesh(geo, mat);
+  };
+  g.add(beam(0.42, additive(s.color, 0.12)), beam(0.16, additive(s.color, 0.6)), beam(0.05, additive('#ffffff', 1)));
+  const flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: s.color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+  flash.scale.setScalar(2.4);
+  g.add(flash);
+  g.position.set(s.x + Math.cos(s.a) * 1.45, GUN_H, s.z + Math.sin(s.a) * 1.45);
+  g.rotation.y = -s.a;
+  g.children.forEach(m => { m.userData.op = m.material.opacity; });
+  scene.add(g);
+  lasers.push({ g, flash, t: 0 });
+}
+
+function sparks(x, y, z, color, n, speed) {
+  const pos = new Float32Array(n * 3), vel = [];
+  for (let i = 0; i < n; i++) {
+    pos.set([x, y, z], i * 3);
+    vel.push(new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.8, Math.random() - 0.5).normalize().multiplyScalar(speed * (0.4 + Math.random() * 0.6)));
+  }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const pts = new THREE.Points(geo, new THREE.PointsMaterial({ map: glowTex, color, size: 0.5, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  scene.add(pts);
+  bursts.push({ pts, vel, t: 0 });
+}
+
+// ---------- Sound ----------
+let actx;
+function sfx(type, vol = 0.18) {
+  actx ??= new AudioContext();
+  const t = actx.currentTime, o = actx.createOscillator(), gain = actx.createGain();
+  if (type === 'zap') { o.type = 'sawtooth'; o.frequency.setValueAtTime(1400, t); o.frequency.exponentialRampToValueAtTime(70, t + 0.5); }
+  else { o.type = 'triangle'; o.frequency.setValueAtTime(90, t); o.frequency.exponentialRampToValueAtTime(30, t + 1.2); }
+  gain.gain.setValueAtTime(vol, t); gain.gain.exponentialRampToValueAtTime(0.001, t + 1.2);
+  o.connect(gain).connect(actx.destination); o.start(t); o.stop(t + 1.3);
+}
+
+// ---------- UI ----------
+let bannerTimer;
+function banner(title, sub = '', ms = 2200, tone = '') {
+  const b = $('banner');
+  $('bannerTitle').textContent = title; $('bannerSub').textContent = sub;
+  b.classList.toggle('accent', tone === 'accent');
+  b.classList.add('show');
+  clearTimeout(bannerTimer);
+  bannerTimer = setTimeout(() => b.classList.remove('show'), ms);
+}
+const listNames = n => n.length < 2 ? n.join('') : `${n.slice(0, -1).join(', ')} and ${n.at(-1)}`;
+const nameOf = id => state?.players.find(p => p.id === id)?.name;
+
+$('name').value = localStorage.getItem('lr-name') || '';
+const getName = () => { const n = $('name').value.trim(); localStorage.setItem('lr-name', n); return n; };
+$('createBtn').onclick = () => { if (!getName()) return ($('error').textContent = 'Enter a display name'); socket.emit('create', { name: getName() }); };
+$('joinBtn').onclick = () => {
+  if (!getName()) return ($('error').textContent = 'Enter a display name');
+  if ($('code').value.trim().length !== 4) return ($('error').textContent = 'Enter the 4-letter code');
+  socket.emit('join', { code: $('code').value, name: getName() });
+};
+$('code').addEventListener('keydown', e => e.key === 'Enter' && $('joinBtn').click());
+$('name').addEventListener('keydown', e => e.key === 'Enter' && ($('code').value ? $('joinBtn') : $('createBtn')).click());
+$('startBtn').onclick = () => socket.emit('start');
+// Leaving = drop the connection; the server tells the room "X left".
+$('leaveBtn').onclick = $('hudLeave').onclick = () => location.reload();
+if (navigator.clipboard) {
+  $('copyBtn').onclick = () => navigator.clipboard.writeText($('lobbyCode').textContent).then(() => {
+    $('copyBtn').textContent = 'Copied';
+    setTimeout(() => ($('copyBtn').textContent = 'Copy'), 1200);
+  });
+} else $('copyBtn').classList.add('hidden'); // clipboard needs https or localhost
+
+socket.on('feed', ({ name, color, kind }) => {
+  const li = document.createElement('li');
+  const dot = document.createElement('span'); dot.className = 'dot'; dot.style.background = color;
+  const who = document.createElement('span'); who.textContent = name;
+  const what = document.createElement('span'); what.className = kind; what.textContent = kind;
+  li.append(dot, who, what);
+  $('feed').append(li);
+  setTimeout(() => { li.style.opacity = 0; setTimeout(() => li.remove(), 400); }, 6000);
+});
+
+socket.on('err', msg => { $('error').textContent = msg; $('lobbyMsg').textContent = msg; });
+socket.on('joined', d => {
+  myId = d.id; radii = d.radii; buildRing(); needSync = true;
+  $('menu').classList.add('hidden');
+  $('lobbyCode').textContent = d.code;
+  document.title = `Blindfire · ${d.code}`;
+  applyView();
+});
+socket.on('disconnect', () => banner('Connection lost', 'Refresh the page to rejoin', 1e9));
+
+// Fresh full ring, everyone standing, my position taken from the server's new spawn.
+function resetWorld() {
+  buildRing(); needSync = true;
+  for (const av of avatars.values()) { av.dying = 0; av.g.rotation.set(0, 0, 0); av.g.position.y = 0; av.bodyMat.emissiveIntensity = 0; }
+}
+socket.on('started', d => { radii = d.radii; resetWorld(); });
+
+socket.on('pew', ({ shot, hit }) => {
+  fireLaser(shot);
+  sfx('zap', shot.id === myId ? 0.12 : 0.05);
+  for (const id of hit) {
+    const av = avatars.get(id);
+    if (av) { av.flash = performance.now(); sparks(av.g.position.x, GUN_H, av.g.position.z, shot.color, 14, 5); }
+  }
+});
+
+socket.on('fire', ({ shots, killed }) => {
+  banner('Fire', '', 1200, 'accent');
+  sfx('zap');
+  shots.forEach(fireLaser);
+  for (const s of shots) {
+    const av = avatars.get(s.id);
+    if (av) { av.x = s.x; av.z = s.z; av.a = s.a; av.g.position.set(s.x, 0, s.z); av.g.rotation.y = -s.a; }
+  }
+  for (const id of killed) killAvatar(id, 'laser');
+  setTimeout(() => {
+    const names = killed.map(nameOf).filter(Boolean);
+    if (names.length) banner(`${listNames(names)} ${names.length > 1 ? 'are' : 'is'} out`, `${state.players.filter(p => p.alive).length} left standing`);
+    else banner('Nobody was hit', 'Every shot missed');
+  }, 1300);
+});
+
+socket.on('shrink', ({ fell }) => {
+  sfx('rumble');
+  dropBand(state ? state.ringIndex : 0, true); // state still holds the pre-shrink ring index
+  for (const f of fell) {
+    const av = avatars.get(f.id);
+    if (av) { av.x = f.x; av.z = f.z; av.g.position.set(f.x, 0, f.z); }
+    killAvatar(f.id, 'fall');
+  }
+  const names = fell.map(f => nameOf(f.id)).filter(Boolean);
+  if (names.length) banner(`${listNames(names)} fell`, 'They were standing on the edge');
+});
+
+socket.on('over', ({ winner }) => {
+  if (winner) banner(`${winner} wins`, 'Back to the waiting room in a moment', 5000, 'accent');
+  else banner('No one survived', 'Back to the waiting room in a moment', 5000);
+});
+
+function renderLobby() {
+  const host = state.hostId === myId;
+  $('count').textContent = `${state.players.length} in room`;
+  $('playerList').replaceChildren(...state.players.map(p => {
+    const li = document.createElement('li');
+    const dot = document.createElement('span'); dot.className = 'dot'; dot.style.background = p.color;
+    const nm = document.createElement('span'); nm.className = 'name'; nm.textContent = p.name;
+    const tag = document.createElement('span'); tag.className = 'meta';
+    tag.textContent = [p.id === state.hostId && 'host', p.id === myId && 'you'].filter(Boolean).join(' · ');
+    li.append(dot, nm, tag);
+    return li;
+  }));
+  $('startBtn').classList.toggle('hidden', !host);
+  $('lobbyMsg').textContent = host ? 'Start whenever you’re ready. You can also play alone' : 'Waiting for the host to start';
+}
+
+socket.on('state', s => {
+  state = s;
+  const mine = s.players.find(p => p.id === myId);
+  const now = performance.now();
+  phaseEndAt = now + s.timeLeft;
+  shrinkEndAt = s.shrinkIn != null ? now + s.shrinkIn : 0;
+
+  if (s.phase !== lastPhase) {
+    phaseTotal = Math.max(1, s.timeLeft);
+    if (s.phase === 'move') {
+      if (lastPhase === 'fire' && s.shrinkIn != null) banner('Nobody was hit', 'The outer ring drops in 5 seconds. Move inward', 3200, 'accent');
+      else if (lastPhase === 'fire') banner('Hide and aim', 'New round. Find a new spot');
+      else banner('Hide and aim', 'Nobody can see you. Pick a spot and line up a shot', 2600);
+    }
+    if (s.phase === 'lock' && mine?.alive) banner('Locked in place', 'You can still turn your gun', 2000);
+    if (s.phase === 'lobby' && lastPhase !== null) resetWorld();
+    lastPhase = s.phase;
+    applyView();
+  }
+
+  for (let i = 0; i < s.ringIndex; i++) dropBand(i, false); // catch up if joined mid-game
+
+  if (needSync && mine && mine.x !== undefined) { me.x = mine.x; me.z = mine.z; me.a = mine.a; needSync = false; }
+
+  for (const p of s.players) {
+    const av = avatars.get(p.id) || makeAvatar(p);
+    if (av.wasAlive && !p.alive && !av.dying) killAvatar(p.id, 'laser');
+    av.wasAlive = p.alive;
+    av.hasPos = p.x !== undefined;
+    if (av.hasPos && p.id !== myId) { av.x = p.x; av.z = p.z; av.a = p.a; }
+  }
+  for (const [id, av] of avatars) if (!s.players.some(p => p.id === id)) { scene.remove(av.g); avatars.delete(id); }
+
+  const inGame = ['move', 'lock', 'fire'].includes(s.phase);
+  $('hud').classList.toggle('hidden', !inGame && s.phase !== 'over');
+  $('lobby').classList.toggle('hidden', s.phase !== 'lobby');
+  if (s.phase === 'lobby') renderLobby();
+  $('phase').textContent = { move: 'Hide and aim', lock: 'Locked', fire: 'Firing', over: 'Game over' }[s.phase] || '';
+  const alive = s.players.filter(p => p.alive).length;
+  $('alive').textContent = mine && !mine.alive && inGame ? `Spectating · ${alive} alive` : `${alive} alive`;
+});
+
+// ---------- Input ----------
+const keys = new Set();
+addEventListener('keydown', e => { if (e.target.tagName !== 'INPUT') keys.add(e.key.toLowerCase()); });
+addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
+addEventListener('blur', () => keys.clear());
+const mouse = new THREE.Vector2(), ray = new THREE.Raycaster(), aimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -GUN_H);
+addEventListener('pointermove', e => { mouse.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); });
+// Waiting room: click or Space to shoot a harmless laser.
+const shoot = () => state?.phase === 'lobby' && socket.emit('shoot');
+renderer.domElement.addEventListener('pointerdown', e => e.button === 0 && shoot());
+addEventListener('keydown', e => { if (e.code === 'Space' && e.target.tagName !== 'INPUT') { e.preventDefault(); shoot(); } });
+
+let sendAcc = 0;
+function updateMe(dt) {
+  const mine = state?.players.find(p => p.id === myId);
+  if (!mine || needSync) return false;
+  const lobby = state.phase === 'lobby';
+  if (!lobby && !(mine.alive && ['move', 'lock'].includes(state.phase))) return false;
+  if (lobby || state.phase === 'move') {
+    let vx = 0, vz = 0;
+    if (keys.has('w') || keys.has('arrowup')) vz -= 1;
+    if (keys.has('s') || keys.has('arrowdown')) vz += 1;
+    if (keys.has('a') || keys.has('arrowleft')) vx -= 1;
+    if (keys.has('d') || keys.has('arrowright')) vx += 1;
+    const len = Math.hypot(vx, vz);
+    if (len) { me.x += (vx / len) * SPEED * dt; me.z += (vz / len) * SPEED * dt; }
+    const R = radii[state.ringIndex] - PLAYER_R, d = Math.hypot(me.x, me.z);
+    if (d > R) { me.x *= R / d; me.z *= R / d; }
+  }
+  ray.setFromCamera(mouse, camera);
+  const hit = new THREE.Vector3();
+  if (ray.ray.intersectPlane(aimPlane, hit)) me.a = Math.atan2(hit.z - me.z, hit.x - me.x);
+  sendAcc += dt;
+  if (sendAcc > 0.05) { sendAcc = 0; socket.emit('input', me); }
+  return true;
+}
+
+// ---------- HUD timer (the draining ring) ----------
+const ARC = 2 * Math.PI * 17;
+function updateHud(now) {
+  if (!state || $('hud').classList.contains('hidden')) return;
+  const left = Math.max(0, phaseEndAt - now);
+  $('timerArc').style.strokeDashoffset = ARC * (1 - (state.phase === 'over' ? 0 : left / phaseTotal));
+  $('timer').textContent = state.phase === 'over' ? '' : Math.ceil(left / 1000);
+  $('sub').textContent = shrinkEndAt ? `Edge drops in ${Math.max(0, Math.ceil((shrinkEndAt - now) / 1000))}s` : '';
+}
+
+// ---------- Loop ----------
+const clock = new THREE.Clock();
+const angLerp = (a, b, k) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * k;
+
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05), now = performance.now(), t = now / 1000;
+
+  updateClouds(t);
+  ringGroup.position.y = Math.sin(t * 0.6) * 0.15; // gentle float
+
+  // Camera: slow orbit behind the menu, fixed overhead view once in a room
+  if (!myId) { const a = t * 0.05; camGoal.set(Math.sin(a) * 40, 30, Math.cos(a) * 40); camera.position.copy(camGoal); }
+  else {
+    const d = 44 * Math.max(1, 1.25 / camera.aspect);
+    camGoal.set(0, d * 0.82, d * 0.57);
+    camera.position.lerp(camGoal, 1 - Math.exp(-3 * dt));
+  }
+  camera.lookAt(0, -1, 0);
+
+  // Crumbling-edge warning: ember pulse that speeds up, plus a tremble
+  const warnLeft = shrinkEndAt ? Math.max(0, shrinkEndAt - now) : null;
+  bandMats.forEach((m, i) => {
+    m.emissiveIntensity = warnLeft != null && i === state.ringIndex ? 0.3 + 0.3 * Math.sin(t * (6 + (5000 - warnLeft) / 400)) : 0;
+  });
+  if (warnLeft != null) for (const mesh of bands[state.ringIndex] || []) mesh.position.y = (Math.random() - 0.5) * 0.06;
+
+  for (let i = falling.length - 1; i >= 0; i--) {
+    const f = falling[i];
+    f.t += dt;
+    if (f.t < f.delay) { f.mesh.position.y = (Math.random() - 0.5) * 0.15; continue; }
+    if (f.mesh.parent !== scene) scene.attach(f.mesh);
+    f.vel.y -= 22 * dt;
+    f.mesh.position.addScaledVector(f.vel, dt);
+    f.mesh.rotation.x += f.spin.x * dt; f.mesh.rotation.y += f.spin.y * dt; f.mesh.rotation.z += f.spin.z * dt;
+    if (f.t > 6) { scene.remove(f.mesh); falling.splice(i, 1); }
+  }
+
+  const controlling = updateMe(dt);
+  const k = 1 - Math.exp(-14 * dt);
+  for (const [id, av] of avatars) {
+    const p = state?.players.find(q => q.id === id);
+    if (!p) continue;
+    const isMe = id === myId;
+    if (isMe && controlling) { av.x = me.x; av.z = me.z; av.a = me.a; }
+    else if (isMe && av.hasPos && !av.dying) { av.x = p.x; av.z = p.z; av.a = p.a; }
+
+    const dyingFor = av.dying ? (now - av.dying) / 1000 : 0;
+    av.g.visible = state.phase === 'lobby'
+      ? av.hasPos
+      : (av.hasPos || av.dying > 0) && (p.alive || (av.dying && dyingFor < 3));
+
+    if (av.dying) {
+      if (av.cause === 'fall') {
+        av.vy -= 22 * dt; av.g.position.y += av.vy * dt; av.g.rotation.x += dt * 3;
+      } else {
+        av.bodyMat.emissiveIntensity = Math.max(0, 1 - dyingFor * 1.5);
+        av.g.rotation.z = -Math.min(Math.PI / 2, dyingFor * 4);
+        if (dyingFor > 1) av.g.position.y -= dt * 0.8;
+      }
+      continue;
+    }
+    if (isMe && controlling) { av.g.position.set(av.x, 0, av.z); av.g.rotation.y = -av.a; }
+    else {
+      av.g.position.x += (av.x - av.g.position.x) * k;
+      av.g.position.z += (av.z - av.g.position.z) * k;
+      av.g.rotation.y = -angLerp(-av.g.rotation.y, av.a, k);
+    }
+    const fl = av.flash ? Math.max(0, 1 - (now - av.flash) / 400) : 0; // waiting-room hit flash + hop
+    av.bodyMat.emissiveIntensity = fl;
+    av.g.position.y = ringGroup.position.y + Math.sin(fl * Math.PI) * 0.6;
+    if (av.aim) av.aim.visible = controlling;
+  }
+
+  for (let i = lasers.length - 1; i >= 0; i--) {
+    const l = lasers[i];
+    l.t += dt;
+    const f = Math.max(0, 1 - l.t / 1.4);
+    l.g.scale.set(1, f, f);
+    l.g.children.forEach(m => { m.material.opacity = m.userData.op * f; });
+    l.flash.material.opacity = Math.max(0, 1 - l.t / 0.25);
+    if (l.t > 1.4) { scene.remove(l.g); lasers.splice(i, 1); }
+  }
+
+  for (let i = bursts.length - 1; i >= 0; i--) {
+    const b = bursts[i], pos = b.pts.geometry.attributes.position;
+    b.t += dt;
+    b.vel.forEach((v, j) => { v.y -= 14 * dt; pos.setXYZ(j, pos.getX(j) + v.x * dt, pos.getY(j) + v.y * dt, pos.getZ(j) + v.z * dt); });
+    pos.needsUpdate = true;
+    b.pts.material.opacity = Math.max(0, 1 - b.t / 0.8);
+    if (b.t > 0.8) { scene.remove(b.pts); bursts.splice(i, 1); }
+  }
+
+  updateHud(now);
+  renderer.render(scene, camera);
+});

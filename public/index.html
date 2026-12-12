@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Blindfire</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/fonts/space-grotesk/400.css">
+  <link rel="stylesheet" href="/fonts/space-grotesk/500.css">
+  <link rel="stylesheet" href="/fonts/jetbrains-mono/400.css">
+  <link rel="stylesheet" href="/fonts/jetbrains-mono/500.css">
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">{ "imports": { "three": "/three/build/three.module.js" } }</script>
+</head>
+<body>
+  <main id="menu" class="card menu">
+    <div class="brand">
+      <img class="mark" src="/favicon.svg" alt="">
+      <span>Blindfire</span>
+    </div>
+    <h1>Hide, aim blind, outlast everyone</h1>
+    <p class="lede">Players are invisible while they move. When the clock runs out, every gun fires at once.</p>
+
+    <div class="field">
+      <label for="name">Display name</label>
+      <input id="name" maxlength="16" placeholder="Your name" autocomplete="off">
+    </div>
+    <button id="createBtn" class="btn primary">Create game</button>
+
+    <div class="divider"><span>or join a friend</span></div>
+    <div class="row">
+      <input id="code" maxlength="4" placeholder="Code" autocomplete="off" aria-label="Game code">
+      <button id="joinBtn" class="btn secondary">Join</button>
+    </div>
+    <p id="error" class="error" role="alert"></p>
+  </main>
+
+  <aside id="lobby" class="card side hidden">
+    <div class="side-head">
+      <span class="label">Waiting room</span>
+      <span id="count" class="meta"></span>
+    </div>
+    <div class="code-row">
+      <span id="lobbyCode" class="code"></span>
+      <button id="copyBtn" class="btn ghost small">Copy</button>
+    </div>
+    <ul id="playerList" class="players"></ul>
+    <p id="lobbyMsg" class="hint"></p>
+    <div class="actions">
+      <button id="startBtn" class="btn primary hidden">Start game</button>
+      <button id="leaveBtn" class="btn secondary">Leave</button>
+    </div>
+    <div class="controls">
+      <div><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>Move</span></div>
+      <div><span class="keys"><kbd>Mouse</kbd></span><span>Aim</span></div>
+      <div><span class="keys"><kbd>Click</kbd><kbd>Space</kbd></span><span>Practice shot</span></div>
+    </div>
+    <p class="rules">Each round you're hidden for 15 seconds, then locked in place while every gun fires. If nobody is hit, the outer ring falls away.</p>
+  </aside>
+
+  <div id="hud" class="hud hidden">
+    <div class="timer">
+      <svg viewBox="0 0 40 40" aria-hidden="true">
+        <circle class="track" cx="20" cy="20" r="17" />
+        <circle id="timerArc" class="arc" cx="20" cy="20" r="17" />
+      </svg>
+      <span id="timer"></span>
+    </div>
+    <div class="hud-text">
+      <span id="phase"></span>
+      <span id="sub" class="meta"></span>
+    </div>
+    <span class="sep" aria-hidden="true"></span>
+    <span id="alive" class="meta"></span>
+    <button id="hudLeave" class="btn ghost small">Leave</button>
+  </div>
+
+  <div id="banner" aria-live="polite">
+    <div id="bannerTitle"></div>
+    <div id="bannerSub"></div>
+  </div>
+  <ul id="feed" aria-live="polite"></ul>
+
+  <script type="module" src="game.js"></script>
+</body>
+</html>
