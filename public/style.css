@@ -95,7 +95,7 @@ kbd {
 
 /* ---------- Waiting room ---------- */
 .side {
-  top: 16px; right: 16px; width: min(300px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto;
+  top: 16px; right: 16px; width: min(340px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto;
   padding: 20px; gap: 16px;
 }
 .side-head { display: flex; justify-content: space-between; align-items: baseline; }
@@ -172,3 +172,25 @@ kbd {
 }
 #musicBtn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 #musicBtn[aria-pressed="true"] .off, #musicBtn[aria-pressed="false"] .on { display: none; }
+
+/* ---------- Game settings (waiting room) ---------- */
+.settings-box { border-top: 1px solid var(--line); padding-top: 16px; }
+.settings-box summary {
+  display: flex; justify-content: space-between; align-items: baseline; cursor: pointer; list-style: none;
+  font-size: 13px; color: var(--text-2);
+}
+.settings-box summary::-webkit-details-marker { display: none; }
+.settings-box summary span:first-child::after { content: ' +'; color: var(--muted); }
+.settings-box[open] summary span:first-child::after { content: ' \2212'; }
+.settings { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.setting { display: grid; grid-template-columns: 84px 1fr; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); }
+.seg { display: flex; padding: 2px; gap: 2px; border-radius: 8px; background: var(--bg-deep); border: 1px solid var(--line); }
+.seg button {
+  flex: 1; min-width: 0; height: 28px; padding: 0 4px; border: 0; border-radius: 6px; background: transparent;
+  font: 500 12px/1 var(--sans); color: var(--muted); cursor: pointer; white-space: nowrap;
+  transition: background-color 150ms var(--ease), color 150ms var(--ease);
+}
+.seg button:hover:not(:disabled) { color: var(--text); }
+.seg button[aria-pressed="true"] { background: var(--raised); color: var(--text); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08); }
+.seg button:disabled { cursor: default; }
+.seg button:disabled[aria-pressed="true"] { color: var(--text-2); }

@@ -24,6 +24,11 @@ a.emit('create', { name: 'Alice' });
 a.on('joined', ({ code }) => b.emit('join', { code, name: 'Bob' }));
 // Waiting room: both move, Bob shoots Alice -> pew reports the hit, nobody dies.
 b.on('joined', () => {
+  // Settings: only the host, only allowed values.
+  b.emit('settings', { key: 'speed', value: 8 });      // not host -> ignored
+  a.emit('settings', { key: 'moveSec', value: 999 });  // not an option -> ignored
+  a.emit('settings', { key: 'pierce', value: false }); // valid
+  a.emit('settings', { key: 'arena', value: 1.25 });   // valid, resizes the arena
   a.emit('input', { x: 0, z: 0, a: 0 });
   b.emit('input', { x: 5, z: 0, a: Math.PI });
   setTimeout(() => b.emit('shoot'), 200);
@@ -31,6 +36,11 @@ b.on('joined', () => {
 let pewOk = false;
 a.on('pew', ({ hit }) => {
   assert.deepStrictEqual(hit, [a.id], 'lobby laser should hit Alice');
+  const st = stA.settings;
+  assert.strictEqual(st.speed, 6, 'non-host cannot change settings');
+  assert.strictEqual(st.moveSec, 15, 'invalid value rejected');
+  assert.strictEqual(st.pierce, false);
+  assert.strictEqual(stA.radii[0], 22.5, 'arena size scales the rings');
   pewOk = true;
   setTimeout(() => a.emit('start'), 200);
 });

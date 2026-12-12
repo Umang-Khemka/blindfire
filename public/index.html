@@ -50,12 +50,16 @@
       <button id="startBtn" class="btn primary hidden">Start game</button>
       <button id="leaveBtn" class="btn secondary">Leave</button>
     </div>
+    <details class="settings-box" open>
+      <summary><span>Game settings</span><span id="settingsNote" class="meta"></span></summary>
+      <div id="settings" class="settings"></div>
+    </details>
     <div class="controls">
       <div><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>Move</span></div>
       <div><span class="keys"><kbd>Mouse</kbd></span><span>Aim</span></div>
       <div><span class="keys"><kbd>Click</kbd><kbd>Space</kbd></span><span>Practice shot</span></div>
     </div>
-    <p class="rules">Each round you're hidden for 15 seconds, then locked in place while every gun fires. If nobody is hit, the outer ring falls away.</p>
+    <p id="rules" class="rules"></p>
   </aside>
 
   <div id="hud" class="hud hidden">

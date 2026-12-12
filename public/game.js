@@ -6,7 +6,7 @@ await Promise.race([document.fonts.load('500 44px "Space Grotesk"'), new Promise
 
 const socket = io();
 const $ = id => document.getElementById(id);
-const SPEED = 6, PLAYER_R = 0.6, GUN_Y = 1.0, SCALE = 1.3, GUN_H = GUN_Y * SCALE, SECTORS = 16, THICK = 2.2;
+const PLAYER_R = 0.6, GUN_Y = 1.0, SCALE = 1.3, GUN_H = GUN_Y * SCALE, SECTORS = 16, THICK = 2.2;
 const ACCENT = '#ff7a3d';
 
 let myId = null, radii = [18, 14.5, 11, 8, 5.5], state = null, lastPhase = null, needSync = false;
@@ -276,6 +276,8 @@ function fireLaser(s) {
   g.add(flash);
   g.position.set(s.x + Math.cos(s.a) * 1.45, GUN_H, s.z + Math.sin(s.a) * 1.45);
   g.rotation.y = -s.a;
+  const w = (state?.settings?.beam ?? 0.6) / 0.6; // thicker beams for the Wide setting
+  g.scale.set(1, w, w); g.userData.w = w;
   g.children.forEach(m => { m.userData.op = m.material.opacity; });
   scene.add(g);
   lasers.push({ g, flash, t: 0 });
@@ -528,6 +530,39 @@ socket.on('over', ({ winner }) => {
   else banner('No one survived', 'Back to the waiting room in a moment', 5000);
 });
 
+// ---------- Game settings (host edits in the waiting room; everyone sees them) ----------
+const SETTINGS = [
+  { key: 'speed', label: 'Move speed', options: [[4, 'Slow'], [6, 'Normal'], [8, 'Fast']] },
+  { key: 'turn', label: 'Aim speed', options: [[120, 'Heavy'], [360, 'Smooth'], [0, 'Instant']] },
+  { key: 'moveSec', label: 'Hide time', options: [[10, '10s'], [15, '15s'], [20, '20s'], [30, '30s']] },
+  { key: 'lockSec', label: 'Lock time', options: [[2, '2s'], [4, '4s'], [6, '6s']] },
+  { key: 'beam', label: 'Laser width', options: [[0.4, 'Thin'], [0.6, 'Normal'], [0.9, 'Wide']] },
+  { key: 'pierce', label: 'Lasers', options: [[true, 'Pierce'], [false, 'First hit']] },
+  { key: 'arena', label: 'Arena', options: [[0.8, 'Small'], [1, 'Medium'], [1.25, 'Large']] },
+  { key: 'shrink', label: 'Edge falls', options: [['nohit', 'No hits'], ['always', 'Every round']] },
+];
+const settingButtons = [];
+$('settings').append(...SETTINGS.map(({ key, label, options }) => {
+  const row = document.createElement('div'); row.className = 'setting'; row.setAttribute('role', 'group'); row.setAttribute('aria-label', label);
+  const name = document.createElement('span'); name.textContent = label;
+  const seg = document.createElement('div'); seg.className = 'seg';
+  for (const [value, text] of options) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = text;
+    b.onclick = () => socket.emit('settings', { key, value });
+    settingButtons.push({ b, key, value });
+    seg.append(b);
+  }
+  row.append(name, seg);
+  return row;
+}));
+function renderSettings(host) {
+  const st = state.settings;
+  for (const { b, key, value } of settingButtons) { b.setAttribute('aria-pressed', String(st[key] === value)); b.disabled = !host; }
+  $('settingsNote').textContent = host ? 'Only you can change these' : 'Set by the host';
+  $('rules').textContent = `Each round you're hidden for ${st.moveSec} seconds, then locked for ${st.lockSec} seconds while every gun fires. ` +
+    (st.shrink === 'always' ? 'The outer ring falls away every round.' : 'If nobody is hit, the outer ring falls away.');
+}
+
 function renderLobby() {
   const host = state.hostId === myId;
   $('count').textContent = `${state.players.length} in room`;
@@ -542,6 +577,7 @@ function renderLobby() {
   }));
   $('startBtn').classList.toggle('hidden', !host);
   $('lobbyMsg').textContent = host ? 'Start whenever you’re ready. You can also play alone' : 'Waiting for the host to start';
+  renderSettings(host);
 }
 
 socket.on('state', s => {
@@ -566,6 +602,7 @@ socket.on('state', s => {
     applyView();
   }
 
+  if (s.radii && s.radii.join() !== radii.join()) { radii = s.radii; buildRing(); } // host changed arena size
   for (let i = 0; i < s.ringIndex; i++) dropBand(i, false); // catch up if joined mid-game
 
   if (needSync && mine && mine.x !== undefined) { me.x = mine.x; me.z = mine.z; me.a = mine.a; needSync = false; }
@@ -613,13 +650,19 @@ function updateMe(dt) {
     if (keys.has('a') || keys.has('arrowleft')) vx -= 1;
     if (keys.has('d') || keys.has('arrowright')) vx += 1;
     const len = Math.hypot(vx, vz);
-    if (len) { me.x += (vx / len) * SPEED * dt; me.z += (vz / len) * SPEED * dt; }
+    const speed = state.settings?.speed ?? 6;
+    if (len) { me.x += (vx / len) * speed * dt; me.z += (vz / len) * speed * dt; }
     const R = radii[state.ringIndex] - PLAYER_R, d = Math.hypot(me.x, me.z);
     if (d > R) { me.x *= R / d; me.z *= R / d; }
   }
   ray.setFromCamera(mouse, camera);
   const hit = new THREE.Vector3();
-  if (ray.ray.intersectPlane(aimPlane, hit)) me.a = Math.atan2(hit.z - me.z, hit.x - me.x);
+  if (ray.ray.intersectPlane(aimPlane, hit)) {
+    const target = Math.atan2(hit.z - me.z, hit.x - me.x), turn = state.settings?.turn ?? 0;
+    const diff = Math.atan2(Math.sin(target - me.a), Math.cos(target - me.a));
+    const max = turn ? (turn * Math.PI / 180) * dt : Infinity; // aim speed: degrees per second, 0 = instant
+    me.a += Math.max(-max, Math.min(max, diff));
+  }
   sendAcc += dt;
   if (sendAcc > 0.05) { sendAcc = 0; socket.emit('input', me); }
   return true;
@@ -712,7 +755,7 @@ renderer.setAnimationLoop(() => {
     const l = lasers[i];
     l.t += dt;
     const f = Math.max(0, 1 - l.t / 1.4);
-    l.g.scale.set(1, f, f);
+    l.g.scale.set(1, f * l.g.userData.w, f * l.g.userData.w);
     l.g.children.forEach(m => { m.material.opacity = m.userData.op * f; });
     l.flash.material.opacity = Math.max(0, 1 - l.t / 0.25);
     if (l.t > 1.4) { scene.remove(l.g); lasers.splice(i, 1); }

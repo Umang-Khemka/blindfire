@@ -29,14 +29,29 @@
 
 | Phase | Time | What happens |
 | --- | --- | --- |
-| Hide and aim | 15 s | Move and aim. You can only see yourself. |
-| Locked | 4 s | You can't move, but you can still turn your gun. |
+| Hide and aim | 15 s by default | Move and aim. You can only see yourself. |
+| Locked | 4 s by default | You can't move, but you can still turn your gun. |
 | Fire | 4 s | Every gun fires along the way it's facing. Everyone is revealed, and anyone in a beam's path is out. Beams go through every player in their line. |
 
 4. **If nobody is hit**, the outer ring of the arena glows, trembles and falls away during the next round. Anyone still standing on it falls too. The arena can shrink four times.
 5. **The last player standing wins.** After the winner screen, everyone goes back to the waiting room.
 
 Eliminated players keep watching and can see where everyone is.
+
+### Game settings
+
+Before each game, the host can change these in the waiting room. Everyone sees the choices, and they're locked once the game starts.
+
+| Setting | Options (default in bold) |
+| --- | --- |
+| Move speed | Slow, **Normal**, Fast |
+| Aim speed | Heavy, Smooth, **Instant**. How fast your gun can turn toward the mouse |
+| Hide time | 10s, **15s**, 20s, 30s |
+| Lock time | 2s, **4s**, 6s |
+| Laser width | Thin, **Normal**, Wide. How close to a beam counts as a hit |
+| Lasers | **Pierce** (hits everyone in the line), First hit (stops at the nearest player) |
+| Arena | Small, **Medium**, Large |
+| Edge falls | **No hits** (only after a round where nobody was hit), Every round |
 
 ### Controls
 
@@ -92,17 +107,9 @@ public/
 
 ### Tuning
 
-Phase lengths, arena sizes and player limits are constants at the top of `server.js`:
+Most rules are game settings the host picks in the waiting room (see above). To add options or change the defaults, edit `SETTING_OPTIONS` at the top of `server.js`; the first value in each list is the default. Add the matching button in the `SETTINGS` list in `public/game.js`.
 
-```js
-const RADII = [18, 14.5, 11, 8, 5.5]; // arena radius at each stage
-const MOVE_MS = 15000;                 // hide and aim
-const LOCK_MS = 4000;                  // locked, aim only
-const FIRE_MS = 4000;                  // lasers and reveal
-const MAX_PLAYERS = 12;
-```
-
-Movement speed (`SPEED`) is at the top of `public/game.js`.
+Other constants at the top of `server.js` include the arena rings at each stage (`RADII`), the fire and winner-screen lengths, and `MAX_PLAYERS` (12).
 
 ### Tests
 
