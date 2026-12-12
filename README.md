@@ -10,6 +10,14 @@
 </p>
 
 <p align="center">
+  <a href="https://blindfire.onrender.com"><b>Play now at blindfire.onrender.com</b></a>
+</p>
+
+<p align="center">
+  <sub>Hosted on Render's free plan. If nobody has played for a while, the first load takes about a minute while the server wakes up.</sub>
+</p>
+
+<p align="center">
   <img src="docs/round.png" alt="A round in progress: lasers firing across the stone arena" width="800">
 </p>
 
@@ -37,6 +45,7 @@ Eliminated players keep watching and can see where everyone is.
 | <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> / arrow keys | Move |
 | Mouse | Aim |
 | Click / <kbd>Space</kbd> | Practice shot (waiting room only) |
+| Speaker button (top left) | Music on/off |
 
 ## Screenshots
 
@@ -69,6 +78,7 @@ The server uses port `3000` by default. Set the `PORT` environment variable to c
 
 - **Server** (`server.js`): Node.js, Express and Socket.IO. It runs the rooms, the round timers, hit detection and the shrinking arena. While players are hiding, each one is sent only their own position, so nobody can find hidden players by reading network traffic.
 - **Client** (`public/`): plain HTML, CSS and [Three.js](https://threejs.org), with no build step. It draws the sky, the clouds, the stone-and-brass arena, the characters, the lasers and the falling pieces.
+- **Music and sound:** synthesized live with the Web Audio API, so there are no audio files. The menu and waiting room play a calm loop. During a round a quieter, tense track takes over, so the laser sounds stay on top.
 
 ```
 server.js          rooms, game loop, hit detection

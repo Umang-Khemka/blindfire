@@ -304,6 +304,97 @@ function sfx(type, vol = 0.18) {
   o.connect(gain).connect(actx.destination); o.start(t); o.stop(t + 1.3);
 }
 
+// ---------- Music (synthesized live, no audio files) ----------
+// calm: menu + waiting room. tense: during a round, kept quiet so lasers and timers read over it.
+const hz = m => 440 * 2 ** ((m - 69) / 12); // MIDI note -> frequency
+const TRACKS = {
+  calm: { bpm: 80, level: 0.3, chords: [[57, 60, 64, 67, 71], [53, 57, 60, 64, 67], [48, 52, 55, 59, 62], [55, 59, 62, 64, 67]] },
+  tense: { bpm: 116, level: 0.12, chords: [[50, 53, 57], [46, 50, 53], [43, 46, 50], [45, 49, 52]] },
+};
+const music = { on: localStorage.getItem('bf-music') !== 'off', want: 'calm', track: null, gain: null, step: 0, next: 0, noise: null };
+
+function voice(type, freq, t, dur, peak, attack, out, cutoff = 20000, detune = 0) {
+  const ctx = actx, o = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+  o.type = type; o.frequency.value = freq; o.detune.value = detune;
+  f.type = 'lowpass'; f.frequency.value = cutoff;
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(peak, t + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(f).connect(g).connect(out); o.start(t); o.stop(t + dur + 0.05);
+}
+function tick(t, peak, out) {
+  const ctx = actx, src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+  src.buffer = music.noise; f.type = 'highpass'; f.frequency.value = 7000;
+  g.gain.setValueAtTime(peak, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+  src.connect(f).connect(g).connect(out); src.start(t); src.stop(t + 0.06);
+}
+
+function playStep(name, step, t, sd, out) {
+  const tr = TRACKS[name], chord = tr.chords[Math.floor(step / 16) % tr.chords.length], s = step % 16;
+  if (name === 'calm') {
+    if (s === 0) {
+      for (const n of chord.slice(0, 4)) for (const d of [-7, 7]) voice('sawtooth', hz(n), t, sd * 16 + 1.5, 0.035, 1.4, out, 900, d);
+      voice('sine', hz(chord[0] - 12), t, sd * 16, 0.12, 0.3, out);
+    }
+    const arp = [0, 2, 4, 1, 3, 2, 4, 1];
+    if (s % 8 !== 7) voice('triangle', hz(chord[arp[s % 8]] + 12), t, 0.7, 0.06, 0.01, out);
+  } else {
+    if (s === 0) for (const n of chord) voice('triangle', hz(n), t, sd * 16 + 1, 0.05, 1, out, 600);
+    voice('sawtooth', hz(chord[0] - 12), t, sd * 0.9, s % 4 === 0 ? 0.16 : 0.08, 0.01, out, 380);
+    tick(t, s % 2 ? 0.05 : 0.02, out);
+  }
+}
+
+function setTrack(name) {
+  music.want = name;
+  if (!actx || !music.on || music.track === name) return;
+  const now = actx.currentTime;
+  if (music.gain) { const old = music.gain; old.gain.setTargetAtTime(0, now, 0.4); setTimeout(() => old.disconnect(), 3000); }
+  music.gain = actx.createGain();
+  music.gain.gain.value = 0;
+  music.gain.gain.setTargetAtTime(TRACKS[name].level, now, 0.6);
+  music.gain.connect(actx.destination);
+  music.track = name; music.step = 0; music.next = now + 0.1;
+}
+function stopMusic() {
+  if (music.gain) music.gain.gain.setTargetAtTime(0, actx.currentTime, 0.3);
+  music.track = null; music.gain = null;
+}
+
+// Look-ahead scheduler: queue the next ~250ms of notes on the audio clock.
+setInterval(() => {
+  if (!music.track) return;
+  const sd = 60 / TRACKS[music.track].bpm / 2; // one step = an eighth note
+  if (music.next < actx.currentTime - 0.1) music.next = actx.currentTime + 0.05; // tab was in background: skip, don't burst
+  while (music.next < actx.currentTime + 0.25) {
+    playStep(music.track, music.step++, music.next, sd, music.gain);
+    music.next += sd;
+  }
+}, 60);
+
+// Browsers only allow sound after a click or key press.
+function unlockAudio() {
+  actx ??= new AudioContext();
+  actx.resume();
+  if (!music.noise) {
+    music.noise = actx.createBuffer(1, actx.sampleRate, actx.sampleRate);
+    const d = music.noise.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  setTrack(music.want);
+}
+addEventListener('pointerdown', unlockAudio, { once: true });
+addEventListener('keydown', unlockAudio, { once: true });
+
+const musicBtn = $('musicBtn');
+musicBtn.setAttribute('aria-pressed', String(music.on));
+musicBtn.onclick = () => {
+  music.on = !music.on;
+  localStorage.setItem('bf-music', music.on ? 'on' : 'off');
+  musicBtn.setAttribute('aria-pressed', String(music.on));
+  if (music.on) { unlockAudio(); setTrack(music.want); } else stopMusic();
+};
+
 // ---------- UI ----------
 let bannerTimer;
 function banner(title, sub = '', ms = 2200, tone = '') {
@@ -424,6 +515,7 @@ function renderLobby() {
 
 socket.on('state', s => {
   state = s;
+  setTrack(['move', 'lock', 'fire'].includes(s.phase) ? 'tense' : 'calm');
   const mine = s.players.find(p => p.id === myId);
   const now = performance.now();
   phaseEndAt = now + s.timeLeft;
