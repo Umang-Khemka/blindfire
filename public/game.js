@@ -295,7 +295,7 @@ function sparks(x, y, z, color, n, speed) {
 
 // ---------- Sound ----------
 let actx;
-function sfx(type, vol = 0.18) {
+function sfx(type, vol = 0.3) {
   actx ??= new AudioContext();
   const t = actx.currentTime, o = actx.createOscillator(), gain = actx.createGain();
   if (type === 'zap') { o.type = 'sawtooth'; o.frequency.setValueAtTime(1400, t); o.frequency.exponentialRampToValueAtTime(70, t + 0.5); }
@@ -305,11 +305,12 @@ function sfx(type, vol = 0.18) {
 }
 
 // ---------- Music (synthesized live, no audio files) ----------
-// calm: menu + waiting room. tense: during a round, kept quiet so lasers and timers read over it.
+// calm: menu + waiting room groove. tense: during a round, below the laser sounds.
+// div = steps per beat; a chord lasts 2 bars.
 const hz = m => 440 * 2 ** ((m - 69) / 12); // MIDI note -> frequency
 const TRACKS = {
-  calm: { bpm: 80, level: 0.3, chords: [[57, 60, 64, 67, 71], [53, 57, 60, 64, 67], [48, 52, 55, 59, 62], [55, 59, 62, 64, 67]] },
-  tense: { bpm: 116, level: 0.12, chords: [[50, 53, 57], [46, 50, 53], [43, 46, 50], [45, 49, 52]] },
+  calm: { bpm: 96, div: 4, level: 1.6, chords: [[65, 69, 72, 76], [64, 67, 71, 74], [62, 65, 69, 72], [60, 64, 67, 71]] },
+  tense: { bpm: 116, div: 2, level: 0.8, chords: [[50, 53, 57], [46, 50, 53], [43, 46, 50], [45, 49, 52]] },
 };
 const music = { on: localStorage.getItem('bf-music') !== 'off', want: 'calm', track: null, gain: null, step: 0, next: 0, noise: null };
 
@@ -322,26 +323,38 @@ function voice(type, freq, t, dur, peak, attack, out, cutoff = 20000, detune = 0
   g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   o.connect(f).connect(g).connect(out); o.start(t); o.stop(t + dur + 0.05);
 }
-function tick(t, peak, out) {
+// Noise burst: hats (highpass) and claps (bandpass)
+function tick(t, peak, out, freq = 7000, type = 'highpass', dur = 0.05) {
   const ctx = actx, src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
-  src.buffer = music.noise; f.type = 'highpass'; f.frequency.value = 7000;
-  g.gain.setValueAtTime(peak, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
-  src.connect(f).connect(g).connect(out); src.start(t); src.stop(t + 0.06);
+  src.buffer = music.noise; f.type = type; f.frequency.value = freq;
+  g.gain.setValueAtTime(peak, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  src.connect(f).connect(g).connect(out); src.start(t); src.stop(t + dur + 0.01);
+}
+function kick(t, peak, out) {
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.frequency.setValueAtTime(130, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.18);
+  g.gain.setValueAtTime(peak, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.32);
+  o.connect(g).connect(out); o.start(t); o.stop(t + 0.35);
 }
 
 function playStep(name, step, t, sd, out) {
-  const tr = TRACKS[name], chord = tr.chords[Math.floor(step / 16) % tr.chords.length], s = step % 16;
+  const tr = TRACKS[name], per = tr.div * 8; // steps per chord (2 bars)
+  const chord = tr.chords[Math.floor(step / per) % tr.chords.length], s = step % 16, bar = Math.floor(step / 16);
   if (name === 'calm') {
-    if (s === 0) {
-      for (const n of chord.slice(0, 4)) for (const d of [-7, 7]) voice('sawtooth', hz(n), t, sd * 16 + 1.5, 0.035, 1.4, out, 900, d);
-      voice('sine', hz(chord[0] - 12), t, sd * 16, 0.12, 0.3, out);
-    }
-    const arp = [0, 2, 4, 1, 3, 2, 4, 1];
-    if (s % 8 !== 7) voice('triangle', hz(chord[arp[s % 8]] + 12), t, 0.7, 0.06, 0.01, out);
+    // Laid-back groove in sixteenths: kick, clap, offbeat hats, bouncy bass, syncopated stabs, a bell motif.
+    if (s === 0 || s === 8 || (s === 10 && bar % 2)) kick(t, 0.55, out);
+    if (s === 4 || s === 12) tick(t, 0.16, out, 1600, 'bandpass', 0.14);
+    if (s % 4 === 2) tick(t, 0.09, out); else if (s % 2) tick(t, 0.03, out);
+    const bass = { 0: 0, 3: 0, 6: 12, 10: 0, 12: 7, 14: 12 }[s];
+    if (bass !== undefined) voice('square', hz(chord[0] - 24 + bass), t, sd * 1.8, 0.16, 0.005, out, 520);
+    if (s === 2 || s === 7 || s === 11) for (const n of chord) voice('square', hz(n), t, sd * 1.5, 0.03, 0.005, out, 1800);
+    if (s === 0) for (const n of chord) voice('sine', hz(n - 12), t, sd * 16, 0.035, 0.4, out); // soft bed
+    const bell = [[0, 2], [6, 3], [12, 1]].find(([at]) => at === s);
+    if (bell && bar % 2 === 1) voice('sine', hz(chord[bell[1]] + 12), t, 1.1, 0.09, 0.005, out);
   } else {
-    if (s === 0) for (const n of chord) voice('triangle', hz(n), t, sd * 16 + 1, 0.05, 1, out, 600);
-    voice('sawtooth', hz(chord[0] - 12), t, sd * 0.9, s % 4 === 0 ? 0.16 : 0.08, 0.01, out, 380);
-    tick(t, s % 2 ? 0.05 : 0.02, out);
+    if (s === 0) for (const n of chord) voice('triangle', hz(n), t, sd * 16 + 1, 0.1, 1, out, 600);
+    voice('sawtooth', hz(chord[0] - 12), t, sd * 0.9, s % 4 === 0 ? 0.3 : 0.16, 0.01, out, 380);
+    tick(t, s % 2 ? 0.08 : 0.04, out);
   }
 }
 
@@ -353,7 +366,12 @@ function setTrack(name) {
   music.gain = actx.createGain();
   music.gain.gain.value = 0;
   music.gain.gain.setTargetAtTime(TRACKS[name].level, now, 0.6);
-  music.gain.connect(actx.destination);
+  if (!music.bus) { // compressor lets the music sit louder without clipping
+    music.bus = actx.createDynamicsCompressor();
+    music.bus.threshold.value = -20; music.bus.ratio.value = 8; music.bus.knee.value = 6;
+    music.bus.connect(actx.destination);
+  }
+  music.gain.connect(music.bus);
   music.track = name; music.step = 0; music.next = now + 0.1;
 }
 function stopMusic() {
@@ -364,7 +382,7 @@ function stopMusic() {
 // Look-ahead scheduler: queue the next ~250ms of notes on the audio clock.
 setInterval(() => {
   if (!music.track) return;
-  const sd = 60 / TRACKS[music.track].bpm / 2; // one step = an eighth note
+  const tr = TRACKS[music.track], sd = 60 / tr.bpm / tr.div; // one step = 1/div of a beat
   if (music.next < actx.currentTime - 0.1) music.next = actx.currentTime + 0.05; // tab was in background: skip, don't burst
   while (music.next < actx.currentTime + 0.25) {
     playStep(music.track, music.step++, music.next, sd, music.gain);
@@ -457,7 +475,7 @@ socket.on('started', d => { radii = d.radii; resetWorld(); });
 
 socket.on('pew', ({ shot, hit }) => {
   fireLaser(shot);
-  sfx('zap', shot.id === myId ? 0.12 : 0.05);
+  sfx('zap', shot.id === myId ? 0.2 : 0.08);
   for (const id of hit) {
     const av = avatars.get(id);
     if (av) { av.flash = performance.now(); sparks(av.g.position.x, GUN_H, av.g.position.z, shot.color, 14, 5); }
